@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#0A1620">
+<title>Análise do dia — Décio</title>
+<link rel="icon" href="/assets/favicon.png">
+<link rel="stylesheet" href="/css/decio.css">
+<style>
+body { margin: 0; background: var(--fundo); color: var(--t1); }
+#app { min-height: 100vh; padding: 14px 16px 30px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; }
+.topo { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.topo img { height: 36px; }
+.topo h1 { font-family: var(--display); font-size: clamp(18px, 2.2vw, 26px); margin: 0; letter-spacing: -.02em; }
+.topo h1 small { display: block; font-family: var(--corpo); font-size: 11px; font-weight: 600; color: var(--t3); letter-spacing: .1em; text-transform: uppercase; }
+.sel { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+select, input[type=date] { background: var(--card); color: var(--t1); border: 1px solid var(--linha-2); border-radius: 10px; padding: 8px 10px; font: 600 14px var(--corpo); }
+.bt { background: var(--card); color: var(--t1); border: 1px solid var(--linha-2); border-radius: 10px; padding: 8px 12px; font: 700 13px var(--corpo); cursor: pointer; white-space: nowrap; }
+.bt:hover { background: var(--hover); } .bt.on { border-color: var(--ok-bd); color: var(--ok); background: var(--ok-bg); }
+.bt.az { border-color: var(--info-bd); color: var(--info); }
+.chip { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 700; padding: 6px 11px; border-radius: 99px; border: 1px solid var(--linha); background: var(--card); color: var(--t2); white-space: nowrap; }
+.chip i { width: 9px; height: 9px; border-radius: 50%; background: var(--t3); }
+.chip.ok { color: var(--ok); border-color: var(--ok-bd); background: var(--ok-bg); } .chip.ok i { background: var(--ok); animation: pulsa 1.4s infinite; }
+.chip.erro { color: var(--erro); border-color: var(--erro-bd); background: var(--erro-bg); } .chip.erro i { background: var(--erro); }
+.chip.alerta { color: var(--alerta); border-color: var(--alerta-bd); background: var(--alerta-bg); } .chip.alerta i { background: var(--alerta); }
+@keyframes pulsa { 0%,100% { opacity: 1 } 50% { opacity: .35 } }
+.tot { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.kp { background: var(--card); border: 1px solid var(--linha); border-radius: 12px; padding: 9px 12px; min-width: 0; }
+.kp .r { font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--t3); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kp .v { font-family: var(--mono); font-weight: 700; font-size: clamp(20px, 2.2vw, 30px); line-height: 1.1; letter-spacing: -.04em; margin-top: 3px; white-space: nowrap; }
+.kp .v small { font-size: .5em; color: var(--t3); letter-spacing: 0; }
+.kp .s { font-size: 11px; color: var(--t2); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bom { color: var(--ok) !important; } .ruim { color: var(--erro) !important; } .aten { color: var(--alerta) !important; } .info { color: var(--info) !important; }
+.card { background: var(--card); border: 1px solid var(--linha); border-radius: 16px; padding: 12px 14px; min-width: 0; }
+.barra { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.barra .t { font-family: var(--display); font-weight: 800; font-size: 16px; margin-right: 6px; }
+.barra .dica { font-size: 12px; color: var(--t3); flex: 1; min-width: 200px; }
+.leg { display: flex; gap: 10px 14px; flex-wrap: wrap; font-size: 12px; color: var(--t2); margin: 6px 0 2px; }
+.leg span { display: inline-flex; align-items: center; gap: 5px; }
+.leg i { width: 14px; height: 10px; border-radius: 3px; display: inline-block; }
+#graf { width: 100%; height: 980px; }
+.abas { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.abas .bt.on { background: var(--card-2); color: var(--t1); border-color: var(--linha-2); }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--linha); white-space: nowrap; }
+th { color: var(--t3); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; position: sticky; top: 0; background: var(--card); }
+td.num, th.num { text-align: right; font-family: var(--mono); }
+tbody tr { cursor: pointer; } tbody tr:hover { background: var(--hover); }
+.tag { font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--linha); color: var(--t2); }
+.tag.prazo { color: var(--ok); border-color: var(--ok-bd); background: var(--ok-bg); }
+.tag.atrasado, .tag.nao_concluido, .tag.nok { color: var(--erro); border-color: var(--erro-bd); background: var(--erro-bg); }
+.tag.setup { color: var(--alerta); border-color: var(--alerta-bd); background: var(--alerta-bg); }
+.tag.aberto { color: var(--info); border-color: var(--info-bd); background: var(--info-bg); }
+.tabela { max-height: 420px; overflow: auto; border: 1px solid var(--linha); border-radius: 10px; }
+.vazio { color: var(--t3); padding: 16px; text-align: center; }
+.msg { color: var(--t2); font-size: 13px; }
+@media (max-width: 800px) { #graf { height: 820px; } .sel { margin-left: 0; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="topo">
+    <img src="/assets/logo.png" alt="" onerror="this.style.display='none'">
+    <h1><small>Cadenciador · Produção</small>Análise do dia</h1>
+    <div class="sel">
+      <select id="selCel" onchange="trocar()"></select>
+      <button class="bt" onclick="mudarDia(-1)" title="Dia anterior">◀</button>
+      <input type="date" id="selDia" onchange="trocar()">
+      <button class="bt" onclick="mudarDia(1)" title="Dia seguinte">▶</button>
+      <button class="bt" onclick="irHoje()">Hoje</button>
+      <span class="chip" id="chip"><i></i><span>carregando…</span></span>
+      <a class="bt az" href="/painel">Painel</a>
+      <a class="bt" href="/progestao/linha-producao">Linha de Produção</a>
+    </div>
+  </div>
+
+  <div class="tot" id="kpis"></div>
+
+  <div class="card">
+    <div class="barra">
+      <span class="t" id="titulo">—</span>
+      <span class="dica">Roda do mouse = zoom no horário · arrastar = mover · <b>Ctrl + roda</b> = zoom vertical · <b>⬚ Zoom de área</b> para selecionar um trecho · toque com dois dedos no tablet.</span>
+      <button class="bt" id="btArea" onclick="zoomArea()" title="Selecione um retângulo no gráfico para dar zoom">⬚ Zoom de área</button>
+      <button class="bt" onclick="zoomUltimos(60)">Última hora</button>
+      <button class="bt" onclick="zoomUltimos(15)">Últimos 15 min</button>
+      <button class="bt" onclick="restaurar()">⟲ Dia inteiro</button>
+      <button class="bt" onclick="baixar()">⬇ Imagem</button>
+      <button class="bt on" id="btAuto" onclick="autoToggle()">● Atualizar ao vivo</button>
+    </div>
+    <div class="leg">
+      <span><i style="background:#56B6E0"></i>Programado (cadência)</span>
+      <span><i style="background:#34D399"></i>Real (peças bipadas/pesadas)</span>
+      <span><i style="background:rgba(242,109,109,.35)"></i>Linha parada</span>
+      <span><i style="background:rgba(160,180,190,.3)"></i>Intervalo</span>
+      <span><i style="background:rgba(240,180,41,.35)"></i>Setup</span>
+      <span><i style="background:#34D399;border-radius:50%"></i>Ciclo no prazo</span>
+      <span><i style="background:#F26D6D;border-radius:50%"></i>Ciclo atrasado</span>
+      <span><i style="background:#F0B429;border-radius:50%"></i>Setup</span>
+      <span><i style="background:#2C5570;border-radius:50%"></i>Ciclo futuro</span>
+      <span style="color:var(--t3)">Tempo de saída: barra verde ≤ takt por peça · vermelha acima do takt</span>
+    </div>
+    <div id="graf"></div>
+  </div>
+
+  <div class="card">
+    <div class="abas">
+      <button class="bt on" data-aba="paradas" onclick="aba('paradas')">⏸ Paradas <span id="nPar"></span></button>
+      <button class="bt" data-aba="ciclos" onclick="aba('ciclos')">⏱ Ciclos <span id="nCic"></span></button>
+      <button class="bt" data-aba="pecas" onclick="aba('pecas')">🔖 Peças <span id="nPec"></span></button>
+      <button class="bt" data-aba="ordens" onclick="aba('ordens')">📋 Programações <span id="nOrd"></span></button>
+      <span class="msg" style="margin-left:auto">Clique numa linha para dar zoom naquele horário.</span>
+    </div>
+    <div class="tabela" id="tab"></div>
+  </div>
+</div>
+
+<script src="/js/vendor/echarts.min.js"></script>
+<script>
+/* ───────── estado ───────── */
+const $ = id => document.getElementById(id);
+let D = null, CHART = null, ABA = 'paradas', AUTO = true, timer = null, pedido = 0;
+const qs = new URLSearchParams(location.search);
+const COR = { prazo: '#34D399', atrasado: '#F26D6D', nao_concluido: '#F26D6D', setup: '#F0B429', aberto: '#56B6E0', futuro: '#2C5570', fechado: '#6E8996' };
+const NOME = { prazo: 'No prazo', atrasado: 'Atrasado', nao_concluido: 'Não concluído', setup: 'Setup', aberto: 'Em andamento', futuro: 'Futuro', fechado: 'Encerrado (sem contagem)' };
+const fmt = (v, c = 0) => v == null ? '—' : Number(v).toLocaleString('pt-BR', { minimumFractionDigits: c, maximumFractionDigits: c });
+const hm = ms => { const d = new Date(ms); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+const hms = ms => hm(ms) + ':' + String(new Date(ms).getSeconds()).padStart(2, '0');
+const seg = h => { const [a, b, c] = String(h || '0:0:0').split(':').map(Number); return (a || 0) * 3600 + (b || 0) * 60 + (c || 0); };
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[m]));
+
+/* horário "HH:MM:SS" → milissegundos no dia da análise (turno da noite passa da meia-noite) */
+let BASE = 0, T0 = 0, T1 = 0;
+function ms(h) {
+  if (!h) return null;
+  let s = seg(h);
+  if (s < seg(D.turno.hora_inicio) - 1) s += 86400;        // depois da meia-noite
+  return BASE + s * 1000;
+}
+
+/* ───────── carregamento ───────── */
+async function listarCelulas() {
+  const r = await fetch('/api/cadenciador-central/analise', { credentials: 'same-origin', cache: 'no-store' });
+  if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search); return null; }
+  const j = await r.json();
+  const sel = $('selCel');
+  sel.innerHTML = j.celulas.map(c => `<option value="${c.id}">${esc(c.nome)}${c.produto ? ' — ' + esc(c.produto) : ''}</option>`).join('') || '<option value="">(nenhuma célula)</option>';
+  const pedida = qs.get('celula') || qs.get('celula_id');
+  if (pedida && j.celulas.some(c => String(c.id) === pedida)) sel.value = pedida;
+  $('selDia').value = qs.get('dia') || j.hoje;
+  return j;
+}
+
+async function carregar(manterZoom = true) {
+  const cel = $('selCel').value, dia = $('selDia').value;
+  if (!cel) { $('chip').innerHTML = '<i></i><span>sem célula</span>'; return; }
+  const meu = ++pedido;
+  try {
+    const r = await fetch(`/api/cadenciador-central/analise?celula_id=${cel}&dia=${dia}`, { credentials: 'same-origin', cache: 'no-store' });
+    if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search); return; }
+    const j = await r.json();
+    if (meu !== pedido) return;
+    if (!r.ok) throw new Error(j.error || r.status);
+    D = j;
+    history.replaceState(null, '', `?celula=${cel}&dia=${dia}`);
+    const chip = $('chip');
+    chip.className = 'chip ' + (j.ao_vivo ? (j.celula.pausada ? 'alerta' : 'ok') : '');
+    chip.innerHTML = `<i></i><span>${j.ao_vivo ? (j.celula.pausada ? 'AO VIVO · linha parada' : 'AO VIVO · ' + j.hora.slice(0, 5)) : 'histórico · ' + dia.split('-').reverse().join('/')}</span>`;
+    desenharKpis(); desenharGrafico(manterZoom); desenharTabela();
+  } catch (e) {
+    $('chip').className = 'chip erro'; $('chip').innerHTML = '<i></i><span>' + esc(e.message) + '</span>';
+  }
+}
+
+function trocar() { carregar(false); }
+function mudarDia(n) { const d = new Date($('selDia').value + 'T12:00:00'); d.setDate(d.getDate() + n); $('selDia').value = d.toISOString().slice(0, 10); carregar(false); }
+function irHoje() { $('selDia').value = (D && D.hoje) || new Date().toISOString().slice(0, 10); carregar(false); }
+function autoToggle() { AUTO = !AUTO; $('btAuto').className = 'bt' + (AUTO ? ' on' : ''); $('btAuto').textContent = AUTO ? '● Atualizar ao vivo' : '○ Atualização pausada'; }
+
+/* ───────── indicadores ───────── */
+function desenharKpis() {
+  const R = D.resumo, o = D.ordens[D.ordens.length - 1];
+  const pc = v => v == null ? '—' : String(v).replace('.', ',') + '%';
+  const modo = { takt: '⏱ só takt', bipar: '🔖 bipar', pesar: '⚖️ bipar + pesar' }[D.celula.modo_contagem];
+  const conta = D.celula.modo_contagem !== 'takt';
+  const k = [
+    ['Produto', o ? o.produto : '—', o ? `takt ${fmt(o.takt_min, 2)} min${o.fator > 1 ? ' · ' + o.fator + ' pç/ciclo' : ''}` : modo, '', true],
+    ['Meta do dia', fmt(R.meta), 'peças programadas', ''],
+    ['Deveria estar na peça', fmt(R.planejado), 'cadência até agora, sem setup', 'info'],
+    ['Peças feitas', conta ? fmt(R.realizado) : '—', conta ? (R.saldo >= 0 ? `+${R.saldo} adiantado` : `${R.saldo} atrás`) : 'célula não conta peça', conta ? (R.saldo >= 0 ? 'bom' : 'ruim') : ''],
+    ['Atrasadas', conta ? fmt(R.atraso) : '—', 'peças abaixo da cadência', R.atraso ? 'aten' : 'bom'],
+    ['Por parada', fmt(R.atraso_parada), `${R.paradas} parada(s) · ${fmt(R.tempo_parado_min)} min`, R.atraso_parada ? 'ruim' : 'bom'],
+    ['Ciclos no prazo', fmt(R.ciclos_prazo), `de ${R.ciclos_prazo + R.ciclos_atrasados} avaliados`, 'bom'],
+    ['Ciclos atrasados', fmt(R.ciclos_atrasados), R.ciclos_setup ? `+ ${R.ciclos_setup} de setup` : 'setup: 0', R.ciclos_atrasados ? 'ruim' : 'bom'],
+    ['Takt real', R.takt_real_min != null ? fmt(R.takt_real_min, 1) + '<small> min/pç</small>' : '—', `planejado ${fmt(R.takt_peca_min, 2)} min/pç`, R.takt_real_min != null && R.takt_peca_min && R.takt_real_min > R.takt_peca_min * 1.05 ? 'ruim' : 'bom'],
+    ['Disponibilidade', pc(R.disponibilidade), R.tempo_rodando_min != null ? `${R.tempo_rodando_min} de ${R.tempo_programado_min} min rodando` : 'só ao vivo', ''],
+    ['Atendimento', pc(R.performance), 'real ÷ programado', R.performance != null && R.performance < 95 ? 'aten' : ''],
+    ['Pesos incorretos', fmt(R.pesos_incorretos), D.celula.modo_contagem === 'pesar' ? 'fora da tolerância' : 'sem balança', R.pesos_incorretos ? 'ruim' : '']
+  ];
+  $('kpis').innerHTML = k.map(([r, v, s, c, txt]) => `<div class="kp"><div class="r">${r}</div><div class="v ${c}" style="${txt ? 'font-family:var(--display);font-size:17px;white-space:normal' : ''}">${v}</div><div class="s">${s}</div></div>`).join('');
+  $('titulo').textContent = `${D.celula.nome} · ${D.turno.nome} (${D.turno.hora_inicio.slice(0, 5)}–${D.turno.hora_fim.slice(0, 5)}) · ${D.dia.split('-').reverse().join('/')}`;
+}
+
+/* ───────── gráfico ───────── */
+function desenharGrafico(manterZoom) {
+  if (!CHART) {
+    CHART = echarts.init($('graf'), null, { renderer: 'canvas' });
+    window.addEventListener('resize', () => CHART.resize());
+  }
+  const T = D.turno;
+  BASE = new Date(D.dia + 'T00:00:00').getTime();
+  T0 = ms(T.hora_inicio);
+  T1 = ms(T.hora_fim); if (T1 <= T0) T1 += 86400000;
+  const agora = D.ao_vivo ? ms(D.hora) : null;
+  const ate = D.ao_vivo ? Math.min(agora, T1) : T1;
+
+  // faixas: paradas, intervalos, setup
+  const areaPar = D.paradas.map(p => [{ xAxis: ms(p.ini), name: p.motivo ? 'Parada: ' + p.motivo : 'Parada', itemStyle: { color: 'rgba(242,109,109,.22)' }, _p: p }, { xAxis: p.fim ? ms(p.fim) : ate }]);
+  const areaInt = T.intervalos.map(i => [{ xAxis: ms(i.ini), name: i.nome || 'Intervalo', itemStyle: { color: 'rgba(160,180,190,.16)' } }, { xAxis: ms(i.fim) }]);
+  const setups = D.ciclos.filter(k => k.estado === 'setup');
+  const areaSet = [];
+  if (setups.length) {
+    const i0 = D.ciclos.indexOf(setups[0]), iF = D.ciclos.indexOf(setups[setups.length - 1]);
+    const ini = inicioCiclo(i0);
+    areaSet.push([{ xAxis: ini, name: 'Setup', itemStyle: { color: 'rgba(240,180,41,.18)' } }, { xAxis: ms(D.ciclos[iF].hora) }]);
+  }
+  const faixas = { silent: true, label: { fontSize: 10, color: '#A2BCC3', position: 'insideTop' }, data: [...areaPar, ...areaInt, ...areaSet] };
+
+  // fator / takt por ciclo de cada ordem
+  const ordemDe = k => D.ordens.find(o => o.id === k.ordem_id) || D.ordens.find(o => o.produto === k.produto) || D.ordens[D.ordens.length - 1];
+  const fatorDe = k => { const o = ordemDe(k); return o ? o.fator : 1; };
+
+  // programado acumulado (degraus no fim de cada ciclo)
+  const prog = [[T0, 0]], progFut = [];
+  let acc = 0;
+  D.ciclos.forEach(k => {
+    if (k.estado === 'setup') return;
+    acc += fatorDe(k);
+    const t = ms(k.hora);
+    if (k.estado === 'futuro' || k.estado === 'aberto') { if (!progFut.length) progFut.push(prog[prog.length - 1]); progFut.push([t, acc]); }
+    else prog.push([t, acc]);
+  });
+  if (D.ao_vivo && !progFut.length) prog.push([ate, acc]);
+
+  // real acumulado
+  const boas = D.pecas.filter(p => p.ok !== false);
+  const real = [[T0, 0]];
+  boas.forEach((p, i) => real.push({ value: [ms(p.hora), i + 1], _p: p }));
+  real.push([ate, boas.length]);
+  const ruins = D.pecas.filter(p => p.ok === false).map(p => {
+    const t = ms(p.hora); let n = 0; for (const b of boas) { if (ms(b.hora) <= t) n++; else break; }
+    return { value: [t, n], _p: p };
+  });
+
+  // tempo de saída x takt por peça
+  const saida = boas.filter(p => p.saida_min != null).map(p => {
+    const o = D.ordens.find(x => x.id === p.ordem_id) || D.ordens[D.ordens.length - 1];
+    const tp = o ? o.takt_min / o.fator : 0;
+    return { value: [ms(p.hora), p.saida_min], itemStyle: { color: tp && p.saida_min > tp * 1.0001 ? '#F26D6D' : '#34D399' }, _p: p, _tp: tp };
+  });
+  const taktLinha = [];
+  D.ordens.forEach((o, i) => {
+    const a = o.hora_inicio ? ms(o.hora_inicio) : (o.iniciada_em ? ms(o.iniciada_em) : T0);
+    const b = o.hora_fim ? ms(o.hora_fim) : (o.encerrada_em ? ms(o.encerrada_em) : T1);
+    taktLinha.push([Math.max(T0, a), o.takt_min / o.fator], [Math.min(T1, b), o.takt_min / o.fator]);
+    if (i < D.ordens.length - 1) taktLinha.push([Math.min(T1, b), null]);
+  });
+
+  // linha do tempo: ciclos e paradas (gantt)
+  const gantt = D.ciclos.map((k, i) => ({
+    value: [inicioCiclo(i), ms(k.hora), 1, k.n], itemStyle: { color: COR[k.estado] || COR.fechado, opacity: k.estado === 'futuro' ? .45 : .9 }, _k: k
+  }));
+  D.paradas.forEach(p => gantt.push({ value: [ms(p.ini), p.fim ? ms(p.fim) : ate, 0, p.motivo], itemStyle: { color: 'rgba(242,109,109,.85)' }, _par: p }));
+
+  // pesos
+  const temPeso = D.pecas.some(p => p.peso_kg != null);
+  const pesos = D.pecas.filter(p => p.peso_kg != null).map(p => ({ value: [ms(p.hora), p.peso_kg], itemStyle: { color: p.ok === false ? '#F26D6D' : '#34D399' }, symbol: p.ok === false ? 'diamond' : 'circle', _p: p }));
+  const bandaPeso = [];
+  D.ordens.forEach(o => {
+    const ps = D.pecas.filter(p => p.ordem_id === o.id && p.peso_padrao != null);
+    if (!ps.length) return;
+    const pp = ps[ps.length - 1].peso_padrao, tol = ps[ps.length - 1].tol || 0;
+    const a = o.hora_inicio ? ms(o.hora_inicio) : T0, b = o.hora_fim ? ms(o.hora_fim) : T1;
+    bandaPeso.push([{ xAxis: a, yAxis: pp - tol, itemStyle: { color: 'rgba(52,211,153,.14)' }, name: 'Peso padrão ' + fmt(pp, 3) + ' ± ' + fmt(tol, 3) }, { xAxis: b, yAxis: pp + tol }]);
+  });
+
+  let pesoMin = null, pesoMax = null;
+  if (temPeso) {
+    const vals = [...pesos.map(p => p.value[1]), ...bandaPeso.flatMap(b => [b[0].yAxis, b[1].yAxis])];
+    const lo = Math.min(...vals), hi = Math.max(...vals), mg = Math.max(0.05, (hi - lo) * 0.25);
+    pesoMin = Math.floor((lo - mg) * 100) / 100; pesoMax = Math.ceil((hi + mg) * 100) / 100;
+  }
+  // grades
+  const nG = temPeso ? 4 : 3;
+  const alt = temPeso ? [40, 19, 13, 14] : [48, 24, 14];
+  const topo = 48, rodape = 96, gap = 46, h = $('graf').clientHeight - topo - rodape - gap * (nG - 1);
+  const grids = [], xAxes = [], yAxes = [];
+  let y = topo;
+  const faixaX = { type: 'time', min: T0, max: T1, axisLabel: { color: '#A2BCC3', formatter: v => hm(v), hideOverlap: true }, axisLine: { lineStyle: { color: '#2C5570' } }, splitLine: { show: false }, axisPointer: { label: { formatter: p => hms(p.value) } } };
+  const titulos = ['Produção acumulada — programado x real (peças)', 'Tempo de saída de cada peça x takt (min)', 'Linha do tempo — ciclos e paradas', 'Peso de cada peça (kg)'];
+  for (let i = 0; i < nG; i++) {
+    const hh = h * alt[i] / 100;
+    grids.push({ left: 64, right: 28, top: y, height: hh, containLabel: false });
+    xAxes.push({ ...faixaX, gridIndex: i, axisLabel: { ...faixaX.axisLabel, show: i === nG - 1 || i === 0 } });
+    yAxes.push(i === 2
+      ? { type: 'category', gridIndex: i, data: ['Paradas', 'Ciclos'], axisLabel: { color: '#A2BCC3' }, axisLine: { show: false }, axisTick: { show: false } }
+      : { type: 'value', gridIndex: i, min: i === 3 ? pesoMin : 0, max: i === 3 ? pesoMax : null, axisLabel: { color: '#A2BCC3' }, splitLine: { lineStyle: { color: 'rgba(44,85,112,.5)' } } });
+    y += hh + gap;
+  }
+  const tits = titulos.slice(0, nG).map((t, i) => ({ text: t, left: 64, top: grids[i].top - 24, textStyle: { color: '#EAF4F1', fontSize: 13, fontWeight: 700 } }));
+
+  const series = [
+    { name: 'Programado', type: 'line', xAxisIndex: 0, yAxisIndex: 0, step: 'end', showSymbol: false, data: prog, lineStyle: { color: '#56B6E0', width: 2 }, itemStyle: { color: '#56B6E0' }, markArea: faixas, z: 3,
+      markLine: { silent: true, symbol: 'none', data: [
+        ...(D.resumo.meta ? [{ yAxis: D.resumo.meta, name: 'Meta', lineStyle: { color: '#F0B429', type: 'dashed' }, label: { formatter: 'Meta ' + D.resumo.meta, color: '#F0B429', position: 'insideEndTop' } }] : []),
+        ...(agora ? [{ xAxis: agora, name: 'Agora', lineStyle: { color: '#EAF4F1', type: 'dotted' }, label: { formatter: 'agora', color: '#EAF4F1' } }] : []),
+        ...D.ordens.slice(1).filter(o => o.hora_inicio).map(o => ({ xAxis: ms(o.hora_inicio), lineStyle: { color: '#A2BCC3', type: 'dashed' }, label: { formatter: o.produto, color: '#A2BCC3', position: 'insideEndTop' } }))
+      ] } },
+    { name: 'Programado (restante)', type: 'line', xAxisIndex: 0, yAxisIndex: 0, step: 'end', showSymbol: false, data: progFut, lineStyle: { color: '#56B6E0', width: 1.5, type: 'dashed', opacity: .6 }, itemStyle: { color: '#56B6E0' }, z: 2 },
+    { name: 'Real', type: 'line', xAxisIndex: 0, yAxisIndex: 0, step: 'end', showSymbol: boas.length <= 150, symbolSize: 5, data: real, lineStyle: { color: '#34D399', width: 2.5 }, itemStyle: { color: '#34D399' }, areaStyle: { color: 'rgba(52,211,153,.07)' }, z: 4 },
+    { name: 'Peso incorreto', type: 'scatter', xAxisIndex: 0, yAxisIndex: 0, data: ruins, symbol: 'diamond', symbolSize: 11, itemStyle: { color: '#F26D6D' }, z: 5 },
+    { name: 'Tempo de saída', type: 'bar', xAxisIndex: 1, yAxisIndex: 1, data: saida, barMaxWidth: 14, barMinWidth: 2, markArea: faixas, z: 3 },
+    { name: 'Takt por peça', type: 'line', xAxisIndex: 1, yAxisIndex: 1, data: taktLinha, showSymbol: false, step: false, lineStyle: { color: '#56B6E0', width: 2, type: 'dashed' }, itemStyle: { color: '#56B6E0' }, connectNulls: false, z: 4 },
+    { name: 'Linha do tempo', type: 'custom', xAxisIndex: 2, yAxisIndex: 2, data: gantt, encode: { x: [0, 1], y: 2 }, markArea: { silent: true, data: [...areaInt] }, z: 3,
+      renderItem: (params, api) => {
+        const a = api.coord([api.value(0), api.value(2)]), b = api.coord([api.value(1), api.value(2)]);
+        const alt = api.size([0, 1])[1] * 0.62;
+        const w = Math.max(1.5, b[0] - a[0] - 1);
+        const rect = echarts.graphic.clipRectByRect({ x: a[0], y: a[1] - alt / 2, width: w, height: alt }, { x: params.coordSys.x, y: params.coordSys.y, width: params.coordSys.width, height: params.coordSys.height });
+        if (!rect) return;
+        const txt = String(api.value(3) == null ? '' : api.value(3));
+        return { type: 'rect', shape: rect, style: api.style({ text: w > 26 ? txt : '', fontSize: 10, textFill: '#0A1620', fontWeight: 700 }), styleEmphasis: { stroke: '#fff', lineWidth: 1 } };
+      } },
+    ...(temPeso ? [{ name: 'Peso', type: 'scatter', xAxisIndex: 3, yAxisIndex: 3, data: pesos, symbolSize: 7, markArea: { silent: true, data: bandaPeso }, z: 4 }] : [])
+  ];
+
+  const antigo = manterZoom && CHART.getOption() ? CHART.getOption().dataZoom : null;
+  const zx = { xAxisIndex: xAxes.map((_, i) => i) };
+  const opt = {
+    backgroundColor: 'transparent', animation: false,
+    textStyle: { fontFamily: 'Inter, Segoe UI, system-ui, sans-serif' },
+    title: tits, grid: grids, xAxis: xAxes, yAxis: yAxes, series,
+    axisPointer: { link: [{ xAxisIndex: 'all' }], lineStyle: { color: '#EAF4F1', opacity: .5 } },
+    tooltip: { trigger: 'axis', axisPointer: { type: 'line' }, backgroundColor: '#0F2029', borderColor: '#2C5570', textStyle: { color: '#EAF4F1', fontSize: 12 }, confine: true, formatter: tooltip },
+    toolbox: { right: 20, top: 6, itemSize: 16, iconStyle: { borderColor: '#A2BCC3' }, emphasis: { iconStyle: { borderColor: '#34D399' } },
+      feature: { dataZoom: { xAxisIndex: zx.xAxisIndex, yAxisIndex: 'none', title: { zoom: 'Zoom de área', back: 'Voltar zoom' } }, restore: { title: 'Dia inteiro' }, saveAsImage: { title: 'Baixar imagem', name: `analise-${D.celula.nome}-${D.dia}`, backgroundColor: '#0A1620' } } },
+    dataZoom: [
+      { type: 'inside', ...zx, filterMode: 'none', zoomOnMouseWheel: true, moveOnMouseMove: true, moveOnMouseWheel: false, minValueSpan: 60 * 1000 },
+      { type: 'slider', ...zx, filterMode: 'none', bottom: 28, height: 26, borderColor: '#2C5570', fillerColor: 'rgba(86,182,224,.18)', handleStyle: { color: '#56B6E0' }, textStyle: { color: '#A2BCC3' }, labelFormatter: v => hm(v), dataBackground: { lineStyle: { color: '#2C5570' }, areaStyle: { color: 'rgba(44,85,112,.4)' } }, minValueSpan: 60 * 1000 },
+      { type: 'inside', yAxisIndex: [0], filterMode: 'none', zoomOnMouseWheel: 'ctrl', moveOnMouseMove: 'ctrl', moveOnMouseWheel: false },
+      { type: 'inside', yAxisIndex: [1], filterMode: 'none', zoomOnMouseWheel: 'ctrl', moveOnMouseMove: 'ctrl', moveOnMouseWheel: false }
+    ]
+  };
+  if (antigo && antigo.length) opt.dataZoom.forEach((z, i) => { if (antigo[i] && antigo[i].start != null) { z.start = antigo[i].start; z.end = antigo[i].end; } });
+  CHART.setOption(opt, { notMerge: true });
+  ajustarY();
+  CHART.off('datazoom'); CHART.on('datazoom', () => { clearTimeout(ajustarY.t); ajustarY.t = setTimeout(ajustarY, 60); });
+  CHART.off('click'); CHART.on('click', ev => {
+    const d = ev.data || {};
+    if (d._par) zoomEm(ms(d._par.ini), d._par.fim ? ms(d._par.fim) : ate);
+    else if (d._k) zoomEm(d.value[0], d.value[1]);
+  });
+}
+
+/* Escala vertical acompanha o trecho visível: ao dar zoom no horário, as curvas ocupam a tela toda */
+function ajustarY() {
+  if (!CHART || !D) return;
+  const o = CHART.getOption(); if (!o || !o.dataZoom) return;
+  const dz = o.dataZoom[0];
+  const a = dz.startValue != null ? dz.startValue : T0, b = dz.endValue != null ? dz.endValue : T1;
+  const serie = n => { const x = o.series.find(q => q.name === n); return x ? x.data : []; };
+  const v = p => Array.isArray(p) ? p : p.value;
+  let m = 0, borda = 0;
+  for (const p of [...serie('Programado'), ...serie('Programado (restante)'), ...serie('Real')].map(v)) {
+    if (p[0] >= a && p[0] <= b) m = Math.max(m, p[1]); else if (p[0] < a) borda = Math.max(borda, p[1]);
+  }
+  m = Math.max(m, borda);
+  const sa = serie('Tempo de saída').map(v).filter(p => p[0] >= a && p[0] <= b).map(p => p[1]);
+  const tk = serie('Takt por peça').map(v).filter(p => p[1] != null).map(p => p[1]);
+  const y1 = Math.max(0.1, ...sa, ...tk) * 1.2;
+  CHART.setOption({ yAxis: [{ max: Math.max(5, Math.ceil(m * 1.12)) }, { max: Math.round(y1 * 100) / 100 }] });
+}
+function fatorCicloDe(k) { const o = D.ordens.find(x => x.id === k.ordem_id) || D.ordens.find(x => x.produto === k.produto) || D.ordens[D.ordens.length - 1]; return o ? o.fator : 1; }
+function inicioCiclo(i) {
+  const k = D.ciclos[i], ant = i > 0 ? D.ciclos[i - 1] : null;
+  if (ant && ant.rodada === k.rodada && ms(ant.hora) < ms(k.hora)) return ms(ant.hora);
+  const o = D.ordens.find(x => x.id === k.ordem_id) || D.ordens.find(x => x.produto === k.produto) || D.ordens[D.ordens.length - 1];
+  const takt = o ? o.takt_min : 1;
+  return Math.max(T0, ms(k.hora) - takt * 60000);
+}
+
+function tooltip(ps) {
+  if (!ps || !ps.length) return '';
+  const t = ps[0].axisValue;
+  const L = [`<b>${hms(t)}</b>`];
+  const par = D.paradas.find(p => ms(p.ini) <= t && (p.fim ? ms(p.fim) : Infinity) >= t);
+  if (par) L.push(`<span style="color:#F26D6D">⏸ Linha parada</span> ${esc(par.motivo || 'sem motivo')} (${par.ini.slice(0, 5)}–${par.fim ? par.fim.slice(0, 5) : 'agora'}, ${fmt(par.min, 1)} min)`);
+  const inter = D.turno.intervalos.find(i => ms(i.ini) <= t && ms(i.fim) >= t);
+  if (inter) L.push(`<span style="color:#A2BCC3">☕ ${esc(inter.nome || 'Intervalo')}</span>`);
+  // programado x real exatamente neste horário (independe de qual série o mouse pegou)
+  let prog = 0; for (const k of D.ciclos) { if (k.estado === 'setup') continue; if (ms(k.hora) <= t) prog += fatorCicloDe(k); else break; }
+  const real = D.pecas.filter(p => p.ok !== false && ms(p.hora) <= t).length;
+  const ate = D.ao_vivo ? ms(D.hora) : T1;
+  if (t <= ate) L.push(`<span style="color:#56B6E0">●</span> Programado: <b>${fmt(prog)}</b> pç · <span style="color:#34D399">●</span> Real: <b>${fmt(real)}</b> pç · saldo <b style="color:${real - prog < 0 ? '#F26D6D' : '#34D399'}">${real - prog > 0 ? '+' : ''}${fmt(real - prog)}</b>`);
+  else L.push(`<span style="color:#56B6E0">●</span> Programado até aqui: <b>${fmt(prog)}</b> pç (futuro)`);
+  // só os pontos perto do horário apontado (o ECharts traz o ponto mais próximo de cada série, mesmo longe)
+  const dz = (CHART.getOption().dataZoom || [])[0] || {};
+  const jan = (dz.endValue != null && dz.startValue != null ? dz.endValue - dz.startValue : T1 - T0) * 0.015;
+  for (const p of ps) {
+    const d = p.data || {};
+    const x = Array.isArray(p.value) ? p.value[0] : null;
+    if (x != null && p.seriesName !== 'Linha do tempo' && Math.abs(x - t) > jan) continue;
+    if (p.seriesName === 'Linha do tempo' && d._k && (d.value[0] > t || d.value[1] < t)) continue;
+    if (p.seriesName === 'Linha do tempo' && d._par && (d.value[0] > t || d.value[1] < t)) continue;
+    if (p.seriesName === 'Real' && d._p) L.push(`${p.marker} Peça nº ${d._p.n} registrada: série ${esc(d._p.serie)}`);
+    else if (p.seriesName === 'Programado' || p.seriesName === 'Programado (restante)' || p.seriesName === 'Real') continue;
+    else if (p.seriesName === 'Peso incorreto' && d._p) L.push(`${p.marker} Peso incorreto: série ${esc(d._p.serie)} · ${fmt(d._p.peso_kg, 3)} kg`);
+    else if (p.seriesName === 'Tempo de saída' && d._p) L.push(`${p.marker} Peça nº ${d._p.n} (${esc(d._p.serie)}): saída em <b>${fmt(d._p.saida_min, 2)} min</b>${d._tp ? ' · takt ' + fmt(d._tp, 2) + ' min/pç' : ''}`);
+    else if (p.seriesName === 'Takt por peça' && p.value[1] != null) L.push(`${p.marker} Takt por peça: ${fmt(p.value[1], 2)} min`);
+    else if (p.seriesName === 'Linha do tempo' && d._k) L.push(`<span style="color:${COR[d._k.estado]}">●</span> Ciclo ${d._k.n} (${d._k.hora.slice(0, 5)}): <b>${NOME[d._k.estado]}</b>${d._k.pecas != null ? ' · ' + d._k.pecas + ' pç' : ''}${d._k.obs && !/^Setup/.test(d._k.obs) ? '<br><small>' + esc(d._k.obs) + '</small>' : ''}`);
+    else if (p.seriesName === 'Peso' && d._p) L.push(`${p.marker} Peso ${fmt(d._p.peso_kg, 3)} kg · série ${esc(d._p.serie)}${d._p.peso_padrao != null ? ' · padrão ' + fmt(d._p.peso_padrao, 3) + ' ± ' + fmt(d._p.tol || 0, 3) : ''} ${d._p.ok === false ? '<span style="color:#F26D6D">✗ fora</span>' : '✓'}`);
+  }
+  // ciclo em curso no horário
+  const i = D.ciclos.findIndex(k => ms(k.hora) >= t);
+  if (i >= 0 && !ps.some(p => p.seriesName === 'Linha do tempo')) { const k = D.ciclos[i]; L.push(`<span style="color:${COR[k.estado]}">●</span> Ciclo ${k.n} até ${k.hora.slice(0, 5)}: ${NOME[k.estado]}${k.pecas != null ? ' · ' + k.pecas + ' pç' : ''}`); }
+  return L.join('<br>');
+}
+
+/* zoom */
+function zoomEm(a, b, margem = true) {
+  const m = margem ? Math.max(2 * 60000, (b - a) * 0.6) : 0;
+  CHART.dispatchAction({ type: 'dataZoom', dataZoomIndex: 0, startValue: Math.max(T0, a - m), endValue: Math.min(T1, b + m) });
+  CHART.dispatchAction({ type: 'dataZoom', dataZoomIndex: 1, startValue: Math.max(T0, a - m), endValue: Math.min(T1, b + m) });
+  window.scrollTo(0, $('graf').getBoundingClientRect().top + window.scrollY - 70);
+}
+function zoomUltimos(min) { const fim = D.ao_vivo ? Math.min(ms(D.hora) + 30000, T1) : T1; zoomEm(fim - min * 60000, fim, false); }
+function restaurar() { CHART.dispatchAction({ type: 'dataZoom', dataZoomIndex: 0, start: 0, end: 100 }); CHART.dispatchAction({ type: 'dataZoom', dataZoomIndex: 1, start: 0, end: 100 }); [2, 3].forEach(i => CHART.dispatchAction({ type: 'dataZoom', dataZoomIndex: i, start: 0, end: 100 })); }
+let areaOn = false;
+function zoomArea() { areaOn = !areaOn; $('btArea').className = 'bt' + (areaOn ? ' on' : ''); CHART.dispatchAction({ type: 'takeGlobalCursor', key: 'dataZoomSelect', dataZoomSelectActive: areaOn }); }
+function baixar() { const a = document.createElement('a'); a.href = CHART.getDataURL({ pixelRatio: 2, backgroundColor: '#0A1620' }); a.download = `analise-${D.celula.nome}-${D.dia}.png`; a.click(); }
+
+/* ───────── tabelas ───────── */
+function aba(a) { ABA = a; document.querySelectorAll('.abas .bt').forEach(b => b.classList.toggle('on', b.dataset.aba === a)); desenharTabela(); }
+function desenharTabela() {
+  $('nPar').textContent = D.paradas.length ? `(${D.paradas.length})` : '';
+  $('nCic').textContent = D.ciclos.length ? `(${D.ciclos.length})` : '';
+  $('nPec').textContent = D.pecas.length ? `(${D.pecas.length})` : '';
+  $('nOrd').textContent = D.ordens.length ? `(${D.ordens.length})` : '';
+  const ate = D.ao_vivo ? ms(D.hora) : T1;
+  let h = '';
+  if (ABA === 'paradas') {
+    h = D.paradas.length ? `<table><thead><tr><th>Início</th><th>Fim</th><th class="num">Duração</th><th>Motivo</th><th>Quem</th></tr></thead><tbody>` +
+      D.paradas.map(p => `<tr onclick="zoomEm(${ms(p.ini)},${p.fim ? ms(p.fim) : ate})"><td>${p.ini.slice(0, 8)}</td><td>${p.fim ? p.fim.slice(0, 8) : '<span class="tag nok">aberta</span>'}</td><td class="num">${fmt(p.min, 1)} min</td><td>${esc(p.motivo || '—')}</td><td>${esc(p.usuario || '—')}</td></tr>`).join('') + '</tbody></table>'
+      : '<div class="vazio">Nenhuma parada de linha neste dia.</div>';
+  } else if (ABA === 'ciclos') {
+    h = D.ciclos.length ? `<table><thead><tr><th class="num">Ciclo</th><th>Início</th><th>Fim previsto</th><th>Situação</th><th class="num">Peças</th><th>Produto</th><th>Observação</th></tr></thead><tbody>` +
+      D.ciclos.map((k, i) => `<tr onclick="zoomEm(${inicioCiclo(i)},${ms(k.hora)})"><td class="num">${k.n}${D.ciclos.some(x => x.rodada !== k.rodada) ? ' <small style="color:var(--t3)">(cont. ' + k.rodada + ')</small>' : ''}</td><td>${hms(inicioCiclo(i))}</td><td>${k.hora.slice(0, 8)}</td><td><span class="tag ${k.estado}">${NOME[k.estado]}</span></td><td class="num">${k.pecas != null ? k.pecas : '—'}</td><td>${esc(k.produto || '')}</td><td style="white-space:normal">${esc(k.obs && !/^Setup/.test(k.obs) ? k.obs : '')}</td></tr>`).join('') + '</tbody></table>'
+      : '<div class="vazio">Nenhum ciclo registrado neste dia.</div>';
+  } else if (ABA === 'pecas') {
+    h = D.pecas.length ? `<table><thead><tr><th class="num">Nº</th><th>Hora</th><th>Série</th><th class="num">Tempo de saída</th><th class="num">Peso</th><th>Situação</th><th>Onde</th><th>Produto</th></tr></thead><tbody>` +
+      D.pecas.map(p => `<tr onclick="zoomEm(${ms(p.hora) - 5 * 60000},${ms(p.hora) + 5 * 60000})"><td class="num">${p.n != null ? p.n : '—'}</td><td>${p.hora.slice(0, 8)}</td><td>${esc(p.serie)}</td><td class="num">${p.saida_min != null ? fmt(p.saida_min, 2) + ' min' : '—'}</td><td class="num">${p.peso_kg != null ? fmt(p.peso_kg, 3) + ' kg' : '—'}</td><td>${p.ok === false ? '<span class="tag nok">peso incorreto</span>' : '<span class="tag prazo">ok</span>'}</td><td>${esc(p.onde || '')}</td><td>${esc(p.produto || '')}</td></tr>`).join('') + '</tbody></table>'
+      : '<div class="vazio">Nenhuma peça bipada/pesada neste dia.</div>';
+  } else {
+    h = D.ordens.length ? `<table><thead><tr><th>Produto</th><th>OP</th><th>Horário</th><th class="num">Takt</th><th class="num">Fator</th><th class="num">Setup</th><th class="num">Meta</th><th>Séries</th><th>Iniciada</th><th>Encerrada</th><th>Status</th></tr></thead><tbody>` +
+      D.ordens.map(o => `<tr onclick="zoomEm(${o.hora_inicio ? ms(o.hora_inicio) : T0},${o.hora_fim ? ms(o.hora_fim) : T1})"><td>${esc(o.produto)}</td><td>${esc(o.num_op || '')}</td><td>${o.hora_inicio ? o.hora_inicio.slice(0, 5) : D.turno.hora_inicio.slice(0, 5)}–${o.hora_fim ? o.hora_fim.slice(0, 5) : D.turno.hora_fim.slice(0, 5)}</td><td class="num">${fmt(o.takt_min, 2)} min</td><td class="num">${o.fator}</td><td class="num">${o.setup}</td><td class="num">${fmt(o.meta)}</td><td>${esc(o.serie_inicial || '')}${o.serie_final ? ' → ' + esc(o.serie_final) : ''}</td><td>${o.iniciada_em ? o.iniciada_em.slice(0, 8) : '—'}</td><td>${o.encerrada_em ? o.encerrada_em.slice(0, 8) : '—'}</td><td><span class="tag ${o.status === 'ativa' ? 'prazo' : ''}">${esc(o.status)}</span></td></tr>`).join('') + '</tbody></table>'
+      : '<div class="vazio">Nenhuma programação para esta célula neste dia.</div>';
+  }
+  $('tab').innerHTML = h;
+}
+
+/* ───────── início ───────── */
+(async () => {
+  const j = await listarCelulas();
+  if (!j) return;
+  await carregar(false);
+  timer = setInterval(() => { if (AUTO && D && D.ao_vivo && !document.hidden) carregar(true); }, 20000);
+})();
+</script>
+</body>
+</html>

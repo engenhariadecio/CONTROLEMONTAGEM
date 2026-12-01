@@ -237,7 +237,7 @@ que os horários não se cruzem. Na hora de fim a produção sai da célula sozi
 na hora de início, a próxima entra sozinha, com os ciclos contando a partir da hora marcada.
 
 **Ciclo no prazo x atrasado.** Quando um ciclo fecha, o sistema confere se alguma peça daquela célula foi pesada (série bipada,
-peso correto) dentro do prazo do takt. Sem nenhuma peça, o ciclo fica no histórico como **⏰ Atrasado**; com peça, **No prazo**
+peso correto) dentro do prazo do takt. Com menos peças que o **fator de ciclo** (ex.: fator 2 e só 1 bipada), o ciclo fica no histórico como **⏰ Atrasado**; com o fator completo, **No prazo**
 (com a quantidade). O administrador ainda pode mudar a marcação ou escrever o motivo. Só vale para células com faixa de série e
 com a balança em uso — sem balança ninguém é marcado como atrasado.
 
@@ -277,6 +277,105 @@ No cartão da célula, o seletor **Contagem** substitui o botão da balança:
 
 A estação `/pesagem` atende os dois modos ao mesmo tempo: a série bipada diz de qual célula é a peça e o modo dessa célula
 decide se precisa de peso. Ao ligar a contagem no meio do turno, os ciclos que já passaram não são marcados como atrasados.
+
+## Bipagem direto no tablet da célula (v12)
+
+O leitor de código de barras (USB com cabo OTG, ou Bluetooth) pode ficar ligado no **tablet da célula**. Com a célula no modo
+**🔖 Só bipar a série**, o operador bipa a etiqueta na própria tela do cadenciador: aparece "SÉRIE REGISTRADA" com a contagem,
+ou o motivo de não ter registrado (série repetida, fora da faixa, célula que exige peso). O leitor precisa estar em modo teclado
+e mandar **Enter** no fim da leitura. Células no modo *Bipar + pesar* continuam sendo bipadas na estação da balança (`/pesagem`).
+
+## Tudo dentro da célula: bipagem e peso no tablet (v13)
+
+A **estação de pesagem separada foi removida**. Tudo acontece na tela da célula (`/cadenciador/celula`):
+
+- **Contagem** por célula (cartão no Cadenciador central): ⏱ só takt time · 🔖 só bipar a série · ⚖️ bipar + pesar.
+- O **leitor de código** fica ligado no tablet (cabo OTG ou Bluetooth) e funciona como teclado. A série bipada diz de qual
+  célula é a peça, então **uma coletora atende várias células**: pode-se bipar de qualquer tablet.
+- A **balança** fica ligada por USB ao tablet/PC que roda a tela da célula (botão ⚖️ no rodapé para conectar na primeira vez;
+  depois religa sozinha). Como a série escolhe a célula, **uma balança atende 2 ou mais células com pesos padrão diferentes**:
+  o peso é conferido com o produto da célula dona da série.
+- Resultado na tela: "PESO CORRETO — REGISTRADO" / "SÉRIE REGISTRADA" / "PESO INCORRETO" (com quanto falta ou sobra) /
+  "NÃO REGISTROU" (série repetida, fora da faixa, célula só takt, ou célula que pesa sem produto na balança).
+  Peso incorreto também é falado no tablet da célula dona da série.
+- Aba **Peças (NS / peso)** ao lado de **Ciclos**: histórico de número de série e peso da célula.
+
+**Atenção à balança:** a leitura por USB usa o Chrome/Edge no **Windows** (ou ChromeOS). Tablet Android não lê a balança
+pelo navegador; nesse caso, a célula que pesa precisa rodar a tela num mini PC/notebook com Windows (os tablets Android
+continuam bipando normalmente, inclusive peças de células que pesam, desde que a balança esteja no aparelho onde se bipa).
+
+Treino sem balança: `/cadenciador/celula?simular` mostra um campo de peso simulado.
+
+## Cadastro único de produtos e fator de ciclo (v13)
+
+As abas **Takt Times** e **Produtos** da Administração foram removidas. Tudo fica em **ProGestão › Produtos**: códigos Décio/Intelbras, descrição, categoria,
+valor e minutos (ProGestão) **e** takt time padrão, takt por turno, **fator de ciclo (peças por ciclo)**, peso e tolerância, célula
+fixa e ativo no cadenciador. O produto do ProGestão e o do cadenciador ficam ligados pelo **código Décio**; produtos antigos do
+cadenciador sem código aparecem na lista e ganham o código ao serem editados. Takt vazio = o produto não roda no cadenciador.
+
+**Fator de ciclo**: se a cada ciclo do takt saem 2 peças (ex.: MRD 8U), cadastre 2. O planejado, a meta do turno e a performance
+passam a contar em peças (ciclos × fator); o takt por peça (takt ÷ fator) é o que o gráfico e o "takt real" comparam.
+API: `GET/PUT/DELETE /api/produtos-cadastro`.
+
+## Tela da célula: meta do dia e cor da situação (v15)
+
+No tablet e no cartão do PC, as caixas **Ciclo / Concluídos / Não concluídos** deram lugar a **Meta do dia**, **Deveria estar no
+ciclo** e **Peças feitas**. O fundo da célula mostra a situação: **verde** = em dia (peças feitas ≥ peças que a cadência já pedia),
+**amarelo** = atrasado, **vermelho** = linha parada. Em células no modo "só takt time" não há contagem de peças: ficam verdes
+enquanto rodam e vermelhas quando paradas.
+
+## Ciclos de setup e fim do OEE (v16)
+
+- Ao programar a célula há o campo **Ciclos de setup (não contam)**: os primeiros N ciclos da programação, enquanto a linha
+  enche (um posto depende do outro). Eles aparecem no tablet como "Setup · ciclo 2 de 3", ficam no histórico como 🔧 Setup e
+  **não entram** no planejado, na meta nem como atrasados. Peças bipadas durante o setup contam normalmente como realizado.
+  Se o takt for trocado no meio do dia, o setup não se repete.
+- **OEE removido** por enquanto: a qualidade é inspecionada depois, separadamente. O painel e o cartão mostram
+  **Disponibilidade** (tempo rodando ÷ programado) e **Atendimento** (peças feitas ÷ peças que a cadência já pedia).
+
+## Ciclo no prazo pelo fator, parada pelo tablet e gráfico programado x real (v17)
+
+- **Ciclo no prazo** só quando o número de peças bipadas no ciclo é **≥ fator de ciclo**. Fator 2 com 1 peça = ⏰ Atrasado
+  ("só 1 de 2 peças no prazo do takt"). Vale ao vivo e no histórico arquivado.
+- **Parar / voltar pelo tablet**: botão **⏸ PARAR CÉLULA** no rodapé do tablet abre a lista de motivos (falta de material,
+  peça, operador, manutenção, qualidade, troca de produto, reunião, outro); a célula fica vermelha, o tempo parado não conta
+  como atraso e o admin vê o motivo. O mesmo botão vira **▶ VOLTAR A RODAR**.
+- **Gráfico** (cartão da célula e painel) agora é **saída programada x saída real**: eixo X = 1ª, 2ª, 3ª… peça do dia;
+  eixo Y = horário. Linha amarela tracejada = hora em que cada peça deveria sair (takt, fator de ciclo e setup); linha azul =
+  hora em que saiu (bipagem). Ponto vermelho = saiu depois da hora.
+
+## Peças atrasadas x por parada, "deveria estar na peça" e gráfico programado x real (v19)
+
+- Tablet e cartão: **Deveria estar na peça** (peças que a cadência já pedia = ciclos de produção × fator, sem o setup) no
+  lugar do ciclo. Na caixa **Peças feitas** aparecem **atrasadas** (peças que deveriam ter saído e não saíram) e
+  **por parada** (peças perdidas pelo tempo de linha parada = tempo parado ÷ takt por peça), separadas.
+- **Gráfico de produção** (cartão da célula e painel): eixo X = horário, eixo Y = peças acumuladas. Linha amarela tracejada =
+  programado (degrau a cada ciclo, parando em intervalos e paradas); linha azul = real (degrau a cada bipagem); faixas
+  vermelhas = linha parada (motivo no tooltip), cinza = intervalos, amarela = setup; linha branca = agora, com o atraso em peças
+  e em minutos. Distância vertical = atraso em peças; horizontal = atraso em tempo.
+
+## Análise do dia com zoom em tudo (v21)
+
+- Nova página **`/analise`** (botão **🔎 Análise do dia** no cartão da célula, no gráfico "Programado x real", na lista de
+  vistas da Linha de Produção e no Painel). Qualquer usuário logado abre; o perfil PCP só visualiza.
+- Escolha a **célula** e o **dia** (hoje = ao vivo, atualiza a cada 20 s sem perder o zoom; dias anteriores = histórico).
+- Quatro gráficos sincronizados no mesmo horário (zoom pela roda do mouse, arrastar para mover, **Ctrl + roda** = zoom
+  vertical, **⬚ Zoom de área** para selecionar um trecho, pinça no tablet, régua embaixo, botões "Última hora", "Últimos 15 min",
+  "Dia inteiro" e "⬇ Imagem"):
+  1. **Produção acumulada** — programado (degrau a cada ciclo, tracejado no que ainda vem) x real (degrau a cada peça), meta,
+     linha "agora", losango vermelho = peso incorreto; faixas: vermelha = parada (motivo), cinza = intervalo, amarela = setup.
+  2. **Tempo de saída de cada peça** x takt por peça (barra verde no prazo, vermelha acima do takt; linha azul = takt).
+  3. **Linha do tempo** — cada ciclo como um bloco (verde no prazo, vermelho atrasado, amarelo setup, azul em andamento,
+     escuro futuro) e as paradas embaixo. Clique num bloco para dar zoom nele.
+  4. **Peso de cada peça** com a faixa do peso padrão ± tolerância (só aparece quando a célula pesa).
+- Passe o mouse em qualquer ponto: programado x real naquele instante, saldo, peça (série, tempo de saída, peso), ciclo,
+  parada e intervalo em curso.
+- Indicadores do dia em cima (meta, deveria estar na peça, feitas, atrasadas, por parada, ciclos no prazo/atrasados/setup,
+  takt real, disponibilidade, atendimento, pesos incorretos) e abas **Paradas / Ciclos / Peças / Programações** — clique
+  numa linha para dar zoom naquele horário.
+- Consulta: `GET /api/cadenciador-central/analise?celula_id=&dia=AAAA-MM-DD` (sem parâmetros lista as células).
+- Biblioteca de gráficos **ECharts 5.5.1** servida pelo próprio sistema (`public/js/vendor/echarts.min.js`): funciona sem internet.
+- Banco: nenhuma tabela nova — a página lê o que já é gravado (ciclos, pesagens, paradas, programações).
 
 ## Subir no GitHub
 

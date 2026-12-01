@@ -75,9 +75,9 @@ body { margin: 0; background: var(--fundo); color: var(--t1); }
   <div class="topo">
     <img src="/assets/logo-decio.png" alt="Décio">
     <h1>Painel da Linha<small id="hoje">tempo real</small></h1>
-    <span class="chip" id="cBal"><i></i><span id="cBalTxt">Balança</span></span>
     <span class="chip" id="cRede"><i></i><span id="cRedeTxt">Conectando…</span></span>
     <button class="chip" id="cTela">⛶ Tela cheia</button>
+    <a class="chip" href="/analise">🔎 Análise do dia</a>
     <a class="chip" href="/progestao/linha-producao">← Linha de Produção</a>
     <div class="rel" id="rel">--:--:--</div>
   </div>
@@ -88,15 +88,13 @@ body { margin: 0; background: var(--fundo); color: var(--t1); }
 
   <div class="rod">
     <b>Como ler:</b> <b>Planejado</b> = ciclos que a cadência (takt) já fechou até agora · <b>Realizado</b> = peças com a série bipada (e peso correto, nas células que pesam) ·
-    <b>Ciclo atrasado</b> = ciclo que fechou sem nenhuma peça pesada no prazo ·
-    <b>OEE</b> = Disponibilidade × Performance × Qualidade —
+    <b>Ciclo atrasado</b> = ciclo que fechou sem nenhuma peça registrada no prazo ·
     <b>Disponibilidade</b> = tempo rodando ÷ tempo programado (sem os intervalos) ·
-    <b>Performance</b> = peças pesadas ÷ peças que a cadência já pedia ·
-    <b>Qualidade</b> = peças com peso correto ÷ peças pesadas.
+    <b>Atendimento</b> = peças feitas ÷ peças que a cadência já pedia. (OEE fica para depois: a qualidade é inspecionada separadamente.)
   </div>
 </div>
 
-<script src="/js/cadc.js?v=6"></script>
+<script src="/js/cadc.js?v=10"></script>
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -142,9 +140,6 @@ function desenhar(dados) {
     return;
   }
   $('hoje').textContent = 'tempo real · ' + D.hoje.split('-').reverse().join('/');
-  const lendo = (D.estacoes || []).filter(e => e.lendo).length;
-  $('cBal').className = 'chip ' + (lendo ? 'ok' : (D.estacoes || []).length ? 'erro' : '');
-  $('cBalTxt').textContent = lendo ? `Balança lendo${lendo > 1 ? ' (' + lendo + ')' : ''}` : (D.estacoes || []).length ? 'Balança desligada' : 'Sem balança';
 
   const ativas = D.celulas.filter(c => c.pronto && c.ind);
   const ociosas = D.celulas.filter(c => !(c.pronto && c.ind));
@@ -154,9 +149,7 @@ function desenhar(dados) {
   const comBal = ativas.filter(c => c.ind.balanca);
   const soma = (k, l = comBal) => l.reduce((a, c) => a + (c.ind[k] || 0), 0);
   const plan = soma('planejado'), real = soma('realizado'), atr = soma('atrasados');
-  const comB = ativas.filter(c => c.ind.oee != null);
-  const pesoT = comB.reduce((a, c) => a + Math.max(1, c.ind.tempo_programado_min), 0);
-  const oee = comB.length ? comB.reduce((a, c) => a + c.ind.oee * Math.max(1, c.ind.tempo_programado_min), 0) / pesoT : null;
+  const parada = ativas.reduce((a, c) => a + (c.ind.tempo_parado_min || 0), 0);
   const atend = plan > 0 ? real / plan * 100 : null;
   $('tot').innerHTML = [
     ['Células rodando', ativas.length, ociosas.length ? ociosas.length + ' sem programação' : 'todas programadas', ''],
@@ -164,7 +157,7 @@ function desenhar(dados) {
     ['Realizado', real, 'peças pesadas', real >= plan ? 'bom' : 'ruim'],
     ['Saldo', (real - plan > 0 ? '+' : '') + (real - plan), real >= plan ? 'no ritmo ou adiantado' : 'atrasado', real >= plan ? 'bom' : 'ruim'],
     ['Atendimento', pc(atend == null ? null : Math.round(atend * 10) / 10), 'realizado ÷ planejado', corPct(atend)],
-    ['OEE da linha', pc(oee == null ? null : Math.round(oee * 10) / 10), 'média das células', corPct(oee)],
+    ['Linha parada', parada + ' min', 'soma das pausas de hoje', parada ? 'ruim' : 'bom'],
     ['Ciclos atrasados', atr, 'sem peça no prazo do takt', atr ? 'ruim' : 'bom']
   ].map(k => `<div class="kp"><div class="r">${k[0]}</div><div class="v ${k[3]}">${k[1]}</div><div class="s">${k[2]}</div></div>`).join('');
 
@@ -176,7 +169,7 @@ function desenhar(dados) {
       const I = c.ind, s = Cadc.situacao(c, agora), st = situacaoTxt(c, s), o = c.ordem || {};
       const base = Math.max(I.meta || 0, I.planejado, I.realizado, 1);
       const det = [c.turno ? c.turno.nome : '', o.hora_inicio || o.hora_fim ? `${o.hora_inicio ? hm(o.hora_inicio) : 'início'}–${o.hora_fim ? hm(o.hora_fim) : 'fim do turno'}` : '', o.num_op ? 'OP ' + o.num_op : ''].filter(Boolean).join(' · ');
-      const real = I.takt_real_min;
+      const real = I.takt_real_min, tp = I.takt_peca_min || I.takt_min;
       return `<div class="cel ${c.pausada ? 'pausada' : ''} ${I.balanca && I.saldo < 0 ? 'atrasada' : ''}">
         <div class="c-top">
           <div class="esq"><div class="nm">${esc(c.nome)}</div><div class="pr">${esc(c.produto ? c.produto.nome : '')}</div><div class="dt">${esc(det)}</div></div>
@@ -184,8 +177,8 @@ function desenhar(dados) {
         </div>
         <div class="c-mid">
           <div class="bx" id="prox-${c.id}">${proximoTxt(c, s)}</div>
-          <div class="bx"><div class="r">Takt planejado</div><div class="v">${fm(I.takt_min)}<small> min</small></div><div class="s">por peça</div></div>
-          <div class="bx"><div class="r">Takt real</div><div class="v ${real == null ? '' : real > I.takt_min * 1.05 ? 'ruim' : 'bom'}">${fm(real)}<small> min</small></div><div class="s">${real == null ? 'sem peça pesada' : real > I.takt_min * 1.05 ? 'mais lento que o takt' : 'dentro do takt'}</div></div>
+          <div class="bx"><div class="r">Takt planejado</div><div class="v">${fm(tp)}<small> min</small></div><div class="s">${I.pecas_por_ciclo > 1 ? 'por peça (' + fm(I.takt_min) + ' min / ' + I.pecas_por_ciclo + ' pç)' : 'por peça'}</div></div>
+          <div class="bx"><div class="r">Takt real</div><div class="v ${real == null ? '' : real > tp * 1.05 ? 'ruim' : 'bom'}">${fm(real)}<small> min</small></div><div class="s">${real == null ? 'sem peça registrada' : real > tp * 1.05 ? 'mais lento que o takt' : 'dentro do takt'}</div></div>
         </div>
         <div>
           <div class="pr-linha"><span>Planejado</span><div class="tr"><i class="pl" style="width:${I.planejado / base * 100}%"></i></div><b>${I.planejado}</b></div>
@@ -195,19 +188,21 @@ function desenhar(dados) {
           ${I.balanca ? `<span class="tg ${I.saldo < 0 ? 'ruim' : 'bom'}">Saldo <b>${I.saldo > 0 ? '+' : ''}${I.saldo}</b></span>` : ''}
           <span class="tg">Meta <b>${I.meta}</b></span>
           ${I.no_prazo != null ? `<span class="tg bom">Ciclos no prazo <b>${I.no_prazo}</b></span>` : ''}
-          <span class="tg ${I.atrasados ? 'ruim' : ''}">Atrasados <b>${I.atrasados}</b></span>
+          ${I.balanca ? `<span class="tg ${I.atraso ? 'ruim' : ''}">Peças atrasadas <b>${I.atraso}</b></span>` : ''}
+          <span class="tg ${I.atraso_parada ? 'ruim' : ''}">Por parada <b>${I.atraso_parada}</b></span>
+          <span class="tg ${I.atrasados ? 'ruim' : ''}">Ciclos atrasados <b>${I.atrasados}</b></span>
           ${I.modo === 'pesar' ? `<span class="tg ${I.pesos_incorretos ? 'ruim' : ''}">Peso incorreto <b>${I.pesos_incorretos}</b></span>` : I.modo === 'bipar' ? '<span class="tg">🔖 só bipagem</span>' : ''}
           <span class="tg ${I.tempo_parado_min ? 'ruim' : ''}">Parada <b>${I.tempo_parado_min} min</b></span>
         </div>
-        ${I.balanca ? '' : '<div class="semb">Célula no modo “só takt time” (ou sem faixa de série): mostra só o cadenciador. Realizado, ciclos atrasados e OEE valem para as células que bipam ou pesam.</div>'}
+        ${I.balanca ? '' : '<div class="semb">Célula no modo “só takt time” (ou sem faixa de série): mostra só o cadenciador. Realizado, ciclos atrasados e atendimento valem para as células que bipam ou pesam.</div>'}
         <div class="oee">
-          <div class="g"><div class="v ${corPct(I.oee)}">${pc(I.oee)}</div><div class="r">OEE</div></div>
+          <div class="g"><div class="v ${corPct(I.performance)}">${pc(I.performance)}</div><div class="r">ATENDIMENTO</div></div>
           <div class="f">
-            ${[['Disponibilidade', I.disponibilidade], ['Performance', I.performance], ['Qualidade', I.qualidade]].map(x =>
+            ${[['Disponibilidade', I.disponibilidade], ['Atendimento', I.performance]].map(x =>
               `<div><span>${x[0]}</span><div class="tr"><i style="width:${x[1] == null ? 0 : x[1]}%;background:${x[1] == null ? 'var(--t3)' : x[1] >= 85 ? 'var(--ok)' : x[1] >= 60 ? 'var(--alerta)' : 'var(--erro)'}"></i></div><b>${pc(x[1])}</b></div>`).join('')}
           </div>
         </div>
-        <div class="graf"><div class="r">Takt x tempo de saída de cada produto (min)</div>${Cadc.graficoSaidas(c.saidas, c.takt_min, { largura: 620, altura: 200 })}</div>
+        <div class="graf"><div class="r">Produção programada x real <a href="/analise?celula=${c.id}" style="float:right;color:var(--info);text-decoration:none;font-weight:700">🔎 zoom</a></div>${Cadc.graficoSaidas(c.saidas, c, { largura: 620, altura: 220 })}</div>
       </div>`;
     }).join('');
   }
@@ -220,7 +215,8 @@ function proximoTxt(c, s) {
     return `<div class="r">Linha pausada</div><div class="v aten">${Cadc.curto(pz.restante != null ? pz.restante : pz.decorrido)}</div><div class="s">${esc(c.pausa_motivo || 'pausa')}${pz.restante != null ? ' · volta em' : ''}</div>`;
   }
   if (!s.proximo || s.fase === 'encerrado' || s.fase === 'fora') return `<div class="r">Ciclo</div><div class="v">FIM</div><div class="s">${s.total} ciclos</div>`;
-  return `<div class="r">${esc(s.proximo.rot)}</div><div class="v ${s.fase === 'rodando' && s.proximo.rot === 'Próximo ciclo' && s.proximo.restante <= 30 ? 'aten' : ''}">${Cadc.curto(s.proximo.restante)}</div><div class="s">ciclo ${s.ciclo} de ${s.total}</div>`;
+  const stp = s.setup || 0;
+  return `<div class="r">${esc(s.proximo.rot)}</div><div class="v ${s.fase === 'rodando' && s.proximo.rot === 'Próximo ciclo' && s.proximo.restante <= 30 ? 'aten' : ''}">${Cadc.curto(s.proximo.restante)}</div><div class="s">${s.emSetup ? `setup ${s.ciclo} de ${stp}` : `ciclo ${Math.max(0, s.ciclo - stp)} de ${Math.max(0, s.total - stp)}`}</div>`;
 }
 
 $('cTela').onclick = () => { const el = document.documentElement; if (document.fullscreenElement) document.exitFullscreen(); else if (el.requestFullscreen) el.requestFullscreen().catch(() => {}); };
