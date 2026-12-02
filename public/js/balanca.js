@@ -52,6 +52,9 @@ class Balanca {
   /** PC com porta serial OU tablet com WebUSB */
   static get suportado() { return Balanca.temSerial || Balanca.temUsb; }
   static get FTDI() { return 0x0403; }
+  static get android() { return typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent || ''); }
+  /** No Android o caminho é sempre o WebUSB (mesmo que o navegador diga ter porta serial, ela não enxerga o conversor). */
+  static get usaUsb() { return Balanca.temUsb && (Balanca.android || !Balanca.temSerial); }
 
   _mudar(estado, msg = '') {
     if (estado === this.estado && msg === this.msgErro) return;
@@ -62,7 +65,12 @@ class Balanca {
   /** Reabre a porta/aparelho que este computador ou tablet já autorizou (sem precisar de clique). */
   async religar() {
     if (!Balanca.suportado || this.ativo || this._abrindo) return false;
-    if (Balanca.temSerial) {
+    if (Balanca.usaUsb) {
+      let devs = [];
+      try { devs = (await navigator.usb.getDevices()).filter(d => d.vendorId === Balanca.FTDI); } catch (e) { devs = []; }
+      if (devs.length) return this._abrirUsb(devs[0]);
+    }
+    if (Balanca.temSerial && !Balanca.android) {
       let portas = [];
       try { portas = await navigator.serial.getPorts(); } catch (e) { portas = []; }
       if (portas.length) {
@@ -81,16 +89,29 @@ class Balanca {
 
   /** Abre a janela do navegador para escolher a porta/conversor USB (só funciona a partir de um toque). */
   async escolher() {
-    if (!Balanca.suportado) { this._mudar('erro', 'Use o Chrome ou o Edge (PC) ou o Chrome (tablet Android)'); return false; }
-    if (Balanca.temSerial) {
+    if (!Balanca.suportado) {
+      this._mudar('erro', Balanca.android ? 'Abra o sistema no Google Chrome deste tablet (outros navegadores não falam com o USB)' : 'Use o Chrome ou o Edge neste computador');
+      return false;
+    }
+    if (!Balanca.usaUsb) {
       let p;
       try { p = await navigator.serial.requestPort(); } catch (e) { return false; }     // fechou a janela sem escolher
       await this.desligar();
       try { localStorage.setItem('balanca_porta', Balanca._chave(p)); } catch (e) { /* sem armazenamento */ }
       return this._abrir(p);
     }
+    // tablet Android: janela de aparelhos USB (mostra todos; o FTDI costuma aparecer como "FT232R USB UART")
     let d;
-    try { d = await navigator.usb.requestDevice({ filters: [{ vendorId: Balanca.FTDI }] }); } catch (e) { return false; }
+    try { d = await navigator.usb.requestDevice({ filters: [{ vendorId: Balanca.FTDI }, {}] }); }
+    catch (e) {
+      if (e && e.name === 'NotFoundError') this._mudar('erro', 'Nenhum conversor escolhido. Se a lista veio vazia, o tablet não está enxergando o conversor: confira o cabo OTG / hub com fonte.');
+      else this._mudar('erro', 'USB: ' + (e && e.message ? e.message : e));
+      return false;
+    }
+    if (d.vendorId !== Balanca.FTDI) {
+      this._mudar('erro', `Este aparelho (${(d.productName || 'USB')} ${d.vendorId.toString(16).padStart(4, '0')}:${d.productId.toString(16).padStart(4, '0')}) não é o conversor FTDI da balança`);
+      return false;
+    }
     await this.desligar();
     return this._abrirUsb(d);
   }

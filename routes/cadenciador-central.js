@@ -941,6 +941,27 @@ async function motorPasso() {
 // Mesmo sem ninguém com a tela aberta, as células programadas começam na hora
 setInterval(() => { motor().catch(() => {}); }, 20000).unref();
 
+/* Gravação contínua: a cada minuto os ciclos já encerrados de cada célula rodando vão para cadc_ciclos
+   (no prazo / atrasado / setup / peças). Assim o histórico de ciclos e motivos fica no banco na hora,
+   não só no fim do dia, e as edições manuais (motivo escrito pelo líder) são preservadas. */
+let gravandoCiclos = false;
+async function gravarCiclosAgora() {
+  if (gravandoCiclos) return;
+  gravandoCiclos = true;
+  try {
+    const turnos = await turnosCache(), limite = await limiteCiclos();
+    const cels = (await pool.query(SQL_CELULA + ' WHERE c.ordem_id IS NOT NULL AND c.rodada_data IS NOT NULL')).rows;
+    for (const c of cels) {
+      const turno = turnos.find(t => t.id === c.turno_id);
+      if (!turno || c.rodada_dia !== dataDoTurno(turno)) continue;
+      try { await arquivarRodada(c, turno, limite); } catch (e) { console.error('cadc gravar ciclos', c.nome, e.message); }
+    }
+  } catch (e) { console.error('cadc gravar ciclos', e.message); }
+  finally { gravandoCiclos = false; }
+}
+setInterval(() => { gravarCiclosAgora().catch(() => {}); }, 60000).unref();
+setTimeout(() => { gravarCiclosAgora().catch(() => {}); }, 15000).unref();
+
 /** Cria uma programação. Se o turno já está em andamento no dia pedido, começa a rodar na hora. */
 async function criarOrdem(body, req) {
   const c = lerCamposOrdem(body);
@@ -1421,6 +1442,51 @@ router.get('/analise', requireAuth, async (req, res) => {
       ordens: ordensPub, ciclos, pecas, paradas, resumo, ind
     });
   } catch (e) { console.error('cadc analise', e); res.status(500).json({ error: e.message }); }
+});
+
+/* ═════════════════════ HISTÓRICO DE CICLOS E MOTIVOS (todas as células) ═════════════════════
+   GET /ciclos-historico?de=AAAA-MM-DD&ate=AAAA-MM-DD[&celula_id=][&produto=]
+   Lê o que está gravado em cadc_ciclos (gravação contínua a cada minuto) + as paradas de linha com motivo. */
+router.get('/ciclos-historico', requireAuth, async (req, res) => {
+  try {
+    const hoje = dataFabrica();
+    const de = DATA_RE.test(String(req.query.de || '')) ? req.query.de : hoje;
+    const ate = DATA_RE.test(String(req.query.ate || '')) ? req.query.ate : de;
+    const celId = Number(req.query.celula_id) || null;
+    const prod = texto(req.query.produto || '', 120) || null;
+    // antes de responder, grava o que está rodando agora (para hoje aparecer completo)
+    if (ate >= hoje) await gravarCiclosAgora();
+    const ciclos = (await pool.query(
+      `SELECT k.id, to_char(k.data,'YYYY-MM-DD') AS dia, k.celula_id, c.nome AS celula, k.rodada, k.numero,
+              to_char(k.hora_prevista,'HH24:MI:SS') AS hora, k.produto_nome AS produto, k.concluido, k.atrasado, k.pesados,
+              k.observacao, k.manual, k.usuario, k.ordem_id, o.num_op, o.ciclos_setup,
+              GREATEST(1, COALESCE(p.pecas_por_ciclo, 1)) AS fator
+         FROM cadc_ciclos k
+         JOIN cadc_celulas c ON c.id = k.celula_id
+         LEFT JOIN cadc_ordens o ON o.id = k.ordem_id
+         LEFT JOIN cad_produtos p ON p.id = o.produto_id
+        WHERE k.data BETWEEN $1::date AND $2::date
+          AND ($3::int IS NULL OR k.celula_id = $3)
+          AND ($4::text IS NULL OR lower(k.produto_nome) = lower($4))
+        ORDER BY k.data, c.nome, k.rodada, k.numero`, [de, ate, celId, prod])).rows.map(k => ({
+          ...k,
+          estado: /^Setup/.test(k.observacao || '') ? 'setup' : k.atrasado && !k.concluido ? 'atrasado' : !k.concluido ? 'nao_concluido' : k.pesados != null ? 'prazo' : 'fechado'
+        }));
+    const paradas = (await pool.query(
+      `SELECT x.id, x.celula_id, c.nome AS celula, x.motivo, x.usuario, x.inicio, COALESCE(x.fim, NOW()) AS fim, (x.fim IS NULL) AS aberta,
+              GREATEST(0, EXTRACT(EPOCH FROM (COALESCE(x.fim, NOW()) - x.inicio)))::int AS seg, p.nome AS produto
+         FROM cadc_paradas x JOIN cadc_celulas c ON c.id = x.celula_id LEFT JOIN cad_produtos p ON p.id = c.produto_id
+        WHERE (x.inicio AT TIME ZONE $3)::date BETWEEN $1::date AND $2::date
+          AND ($4::int IS NULL OR x.celula_id = $4)
+        ORDER BY x.inicio`, [de, ate, FUSO, celId])).rows.map(x => ({
+          id: x.id, celula_id: x.celula_id, celula: x.celula, produto: x.produto, motivo: x.motivo || '', usuario: x.usuario || '',
+          dia: dataFabrica(new Date(x.inicio)), ini: horaFabrica(new Date(x.inicio)), fim: x.aberta ? null : horaFabrica(new Date(x.fim)),
+          aberta: x.aberta, min: Math.round(x.seg / 6) / 10
+        }));
+    const celulas = (await pool.query('SELECT id, nome FROM cadc_celulas ORDER BY nome')).rows;
+    const produtos = (await pool.query(`SELECT DISTINCT produto_nome AS nome FROM cadc_ciclos WHERE data BETWEEN $1::date AND $2::date AND produto_nome IS NOT NULL ORDER BY 1`, [de, ate])).rows.map(r => r.nome);
+    res.json({ ...relogio(), hoje, de, ate, ciclos, paradas, celulas, produtos });
+  } catch (e) { console.error('cadc ciclos-historico', e); res.status(500).json({ error: e.message }); }
 });
 
 /* GET /admin/cadastros — turnos e produtos para os seletores */

@@ -397,6 +397,23 @@ enquanto rodam e vermelhas quando paradas.
   O seletor do cartão da célula continua valendo para trocar no meio do turno.
 - Banco: coluna `cadc_ordens.modo_contagem` (vazia = mantém).
 
+## Balança no tablet — ajuste (v24)
+
+- No Android o botão **⚖️ Conectar balança (USB)** vai sempre pelo WebUSB (mesmo que o navegador anuncie porta serial),
+  a janela mostra todos os aparelhos USB (o conversor aparece como "FT232R USB UART") e, se nada for escolhido ou o
+  aparelho não for FTDI, o botão explica o motivo. Arquivo `balanca.js?v=4`.
+
+## Aba "Ciclos e motivos" e gravação contínua (v25)
+
+- **Linha de Produção › 📋 Ciclos e motivos**: histórico de **todas as células e produtos** num só lugar, por período:
+  resumo por dia × célula × produto (ciclos, no prazo %, atrasados, setup, peças, paradas e os motivos com a contagem de
+  vezes), lista de ciclos (hora prevista, situação, peças, motivo escrito pelo líder, quem) e paradas de linha (início, fim,
+  duração, motivo, quem). Filtros por célula, produto e situação; exporta CSV; atalho 🔎 para a Análise do dia.
+- **Gravação contínua**: o servidor grava em `cadc_ciclos`, a cada minuto, os ciclos já encerrados de cada célula rodando
+  (no prazo / atrasado / setup / peças) — antes isso só acontecia no fim do dia ou na troca de produto. Motivos escritos pelo
+  líder são preservados (`manual`). As paradas já eram gravadas na hora (`cadc_paradas`).
+- Consulta: `GET /api/cadenciador-central/ciclos-historico?de=&ate=[&celula_id=][&produto=]` (PCP só leitura).
+
 ## Subir no GitHub
 
 ```bash

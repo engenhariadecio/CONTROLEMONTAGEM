@@ -375,6 +375,26 @@ body.adm #tab-central{display:inline-block}
     <div class="tabs">
       <button class="tab" id="tab-central" onclick="showTab('central',event)">🎛️ Cadenciador central</button>
       <button class="tab active" id="tab-historico" onclick="showTab('historico',event)">📜 Histórico</button>
+      <button class="tab" id="tab-ciclos" onclick="showTab('ciclos',event)">📋 Ciclos e motivos</button>
+    </div>
+
+    <!-- ============ CICLOS E MOTIVOS (todas as células) ============ -->
+    <div class="section" id="sec-ciclos">
+      <div class="card">
+        <div class="hist-filtros">
+          <div class="form-group"><label>De</label><input type="date" id="k-de" onchange="carregarCiclosHist()"></div>
+          <div class="form-group"><label>Até</label><input type="date" id="k-ate" onchange="carregarCiclosHist()"></div>
+          <div class="form-group"><label>Célula</label><select id="k-celula" onchange="renderCiclosHist()"><option value="">Todas</option></select></div>
+          <div class="form-group"><label>Produto</label><select id="k-produto" onchange="renderCiclosHist()"><option value="">Todos</option></select></div>
+          <div class="form-group"><label>Situação</label><select id="k-sit" onchange="renderCiclosHist()"><option value="">Todas</option><option value="atrasado">⏰ Atrasados</option><option value="nao_concluido">✗ Não concluídos</option><option value="prazo">✓ No prazo</option><option value="setup">🔧 Setup</option><option value="motivo">💬 Com motivo escrito</option></select></div>
+          <div class="form-group"><label>Mostrar</label><select id="k-vis" onchange="renderCiclosHist()"><option value="resumo">Resumo por célula e produto</option><option value="ciclos">Lista de ciclos</option><option value="paradas">Paradas de linha (motivos)</option></select></div>
+          <div class="form-group"><label>&nbsp;</label><button class="btn-sm btn-blue" onclick="exportarCiclosCSV()">📥 Exportar CSV</button></div>
+          <div class="form-group"><label>&nbsp;</label><button class="btn-sm" onclick="carregarCiclosHist()">↻ Atualizar</button></div>
+        </div>
+        <p style="font-size:12px;color:var(--text2);margin:0 0 12px">Tudo o que as células registram fica gravado aqui a cada minuto: cada ciclo (no prazo, atrasado, setup, peças bipadas), o motivo escrito pelo líder e as paradas de linha com motivo — de todas as células e produtos. Para ver o dia em gráfico, use <b>🔎 Análise do dia</b>.</p>
+        <div class="kpis" id="k-kpis"></div>
+        <div id="k-corpo" class="quadro"></div>
+      </div>
     </div>
 
     <!-- ============ HISTÓRICO ============ -->
@@ -721,7 +741,106 @@ function showTab(name, ev) {
   document.getElementById('sec-' + name).classList.add('show');
   if (ev) ev.target.classList.add('active');
   if (name === 'historico') carregarHistorico();
+  if (name === 'ciclos') carregarCiclosHist();
   if (name === 'central') cadcAbrir(); else if (typeof cadcFechar === 'function') cadcFechar();
+}
+
+/* ---------- ciclos e motivos (todas as células) ---------- */
+let ciclosHist = null;
+const K_NOME = { prazo: 'No prazo', atrasado: 'Atrasado', nao_concluido: 'Não concluído', setup: 'Setup', fechado: 'Encerrado' };
+const K_COR = { prazo: 'green', atrasado: 'red', nao_concluido: 'red', setup: 'orange', fechado: 'blue' };
+const kMin = m => (m < 10 ? m.toFixed(1).replace('.', ',') : fmtNum(Math.round(m))) + ' min';
+const kSel = (id, opts) => { const s = document.getElementById(id), v = s.value; s.innerHTML = opts; s.value = v; if (s.selectedIndex < 0) s.value = ''; };
+async function carregarCiclosHist() {
+  const de = document.getElementById('k-de').value, ate = document.getElementById('k-ate').value;
+  if (!de || !ate) return;
+  try { ciclosHist = await api(`${CC}/ciclos-historico?de=${de}&ate=${ate}`); }
+  catch (e) { toast('Erro: ' + e.message, 'error'); ciclosHist = { ciclos: [], paradas: [], celulas: [], produtos: [] }; }
+  kSel('k-celula', '<option value="">Todas</option>' + ciclosHist.celulas.map(c => `<option value="${c.id}">${esc(c.nome)}</option>`).join(''));
+  kSel('k-produto', '<option value="">Todos</option>' + ciclosHist.produtos.map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join(''));
+  renderCiclosHist();
+}
+function kFiltro() {
+  const cel = document.getElementById('k-celula').value, prod = document.getElementById('k-produto').value, sit = document.getElementById('k-sit').value;
+  const ciclos = (ciclosHist.ciclos || []).filter(k => (!cel || String(k.celula_id) === cel) && (!prod || k.produto === prod)
+    && (!sit || (sit === 'motivo' ? !!(k.observacao && !/^Setup/.test(k.observacao) && !/^Atrasado: /.test(k.observacao)) || k.manual : k.estado === sit)));
+  const paradas = (ciclosHist.paradas || []).filter(x => (!cel || String(x.celula_id) === cel) && (!prod || x.produto === prod));
+  return { ciclos, paradas };
+}
+function renderCiclosHist() {
+  if (!ciclosHist) return;
+  const { ciclos, paradas } = kFiltro();
+  const n = e => ciclos.filter(k => k.estado === e).length;
+  const avaliados = n('prazo') + n('atrasado') + n('nao_concluido');
+  const pecas = ciclos.reduce((s, k) => s + (k.pesados || 0), 0);
+  const minPar = paradas.reduce((s, x) => s + x.min, 0);
+  document.getElementById('k-kpis').innerHTML = [
+    { lbl: 'Ciclos gravados', val: ciclos.length, cor: 'blue' },
+    { lbl: 'No prazo', val: n('prazo'), cor: 'green', sub: avaliados ? (n('prazo') / avaliados * 100).toFixed(0) + '% dos avaliados' : '' },
+    { lbl: 'Atrasados', val: n('atrasado') + n('nao_concluido'), cor: 'red', sub: n('nao_concluido') ? n('nao_concluido') + ' marcado(s) pelo líder' : '' },
+    { lbl: 'Setup', val: n('setup'), cor: 'orange', sub: 'não contam' },
+    { lbl: 'Peças bipadas', val: fmtNum(pecas), cor: 'yellow' },
+    { lbl: 'Paradas de linha', val: paradas.length, cor: 'red', sub: minPar ? kMin(minPar) + ' parados' : '' }
+  ].map(k => `<div class="kpi ${k.cor}"><div class="lbl">${k.lbl}</div><div class="val">${k.val}</div>${k.sub ? `<div style="font-size:10px;color:var(--text2);margin-top:4px">${k.sub}</div>` : ''}</div>`).join('');
+
+  const corpo = document.getElementById('k-corpo'), vis = document.getElementById('k-vis').value;
+  const motivo = k => k.observacao && !/^Setup/.test(k.observacao) ? k.observacao : '';
+  const lk = k => `<a href="/analise?celula=${k.celula_id}&dia=${k.dia}" target="_blank" title="Análise do dia com zoom" style="text-decoration:none">🔎</a>`;
+  if (vis === 'paradas') {
+    corpo.innerHTML = paradas.length ? `<table><thead><tr><th>Data</th><th>Célula</th><th>Produto</th><th>Início</th><th>Fim</th><th>Duração</th><th>Motivo</th><th>Quem</th><th></th></tr></thead><tbody>${
+      paradas.map(x => `<tr><td>${fmtData(x.dia)}</td><td><strong>${esc(x.celula)}</strong></td><td>${esc(x.produto || '-')}</td><td>${x.ini.slice(0, 8)}</td><td>${x.fim ? x.fim.slice(0, 8) : '<span class="badge red">aberta</span>'}</td><td>${kMin(x.min)}</td><td><strong>${esc(x.motivo || '-')}</strong></td><td>${esc(x.usuario || '-')}</td><td>${lk({ celula_id: x.celula_id, dia: x.dia })}</td></tr>`).join('')
+    }</tbody></table>` : '<p style="color:var(--text2);padding:20px;text-align:center">Nenhuma parada de linha no período.</p>';
+    return;
+  }
+  if (vis === 'ciclos') {
+    if (!ciclos.length) { corpo.innerHTML = '<p style="color:var(--text2);padding:20px;text-align:center">Nenhum ciclo gravado no período (com os filtros escolhidos).</p>'; return; }
+    const lim = 3000;
+    corpo.innerHTML = `<table><thead><tr><th>Data</th><th>Célula</th><th>Produto</th><th>OP</th><th>Ciclo</th><th>Hora prevista</th><th>Situação</th><th>Peças</th><th>Motivo / observação</th><th>Quem</th><th></th></tr></thead><tbody>${
+      ciclos.slice(0, lim).map(k => `<tr style="${k.estado === 'setup' ? 'opacity:.7' : ''}"><td>${fmtData(k.dia)}</td><td><strong>${esc(k.celula)}</strong></td><td>${esc(k.produto || '-')}</td><td>${esc(k.num_op || '-')}</td><td>${k.numero}${k.rodada > 1 ? ` <span style="font-size:10px;color:var(--text2)">(cont. ${k.rodada})</span>` : ''}</td><td>${k.hora.slice(0, 8)}</td><td><span class="badge ${K_COR[k.estado]}">${K_NOME[k.estado]}</span></td><td>${k.pesados != null ? k.pesados + (k.fator > 1 ? '/' + k.fator : '') : '-'}</td><td style="white-space:normal;max-width:360px">${esc(motivo(k) || '')}${k.manual ? ' <span style="font-size:10px;color:var(--text2)">(líder)</span>' : ''}</td><td>${esc(k.usuario || '')}</td><td>${lk(k)}</td></tr>`).join('')
+    }</tbody></table>${ciclos.length > lim ? `<p style="color:var(--text2);font-size:12px;padding:8px">Mostrando ${lim} de ${ciclos.length} ciclos — use os filtros ou exporte o CSV.</p>` : ''}`;
+    return;
+  }
+  // resumo por dia × célula × produto
+  const g = new Map();
+  for (const k of ciclos) {
+    const ch = k.dia + '|' + k.celula_id + '|' + (k.produto || '');
+    if (!g.has(ch)) g.set(ch, { dia: k.dia, celula_id: k.celula_id, celula: k.celula, produto: k.produto || '-', op: k.num_op || '', total: 0, prazo: 0, atrasado: 0, setup: 0, pecas: 0, motivos: new Map(), paradas: 0, minPar: 0 });
+    const r = g.get(ch); r.total++;
+    if (k.estado === 'prazo') r.prazo++; else if (k.estado === 'atrasado' || k.estado === 'nao_concluido') r.atrasado++; else if (k.estado === 'setup') r.setup++;
+    r.pecas += k.pesados || 0;
+    const m = motivo(k); if (m && !/^Atrasado: /.test(m)) r.motivos.set(m, (r.motivos.get(m) || 0) + 1);
+  }
+  for (const x of paradas) {
+    const ch = [...g.keys()].find(c => c.startsWith(x.dia + '|' + x.celula_id + '|'));
+    const r = ch ? g.get(ch) : null;
+    if (r) { r.paradas++; r.minPar += x.min; if (x.motivo) r.motivos.set('⏸ ' + x.motivo, (r.motivos.get('⏸ ' + x.motivo) || 0) + 1); }
+    else g.set(x.dia + '|' + x.celula_id + '|' + (x.produto || '') + '|p', { dia: x.dia, celula_id: x.celula_id, celula: x.celula, produto: x.produto || '-', op: '', total: 0, prazo: 0, atrasado: 0, setup: 0, pecas: 0, motivos: new Map(x.motivo ? [['⏸ ' + x.motivo, 1]] : []), paradas: 1, minPar: x.min });
+  }
+  const linhas = [...g.values()].sort((a, b) => b.dia.localeCompare(a.dia) || a.celula.localeCompare(b.celula, 'pt-BR', { numeric: true }));
+  if (!linhas.length) { corpo.innerHTML = '<p style="color:var(--text2);padding:20px;text-align:center">Nada gravado no período.</p>'; return; }
+  corpo.innerHTML = `<table><thead><tr><th>Data</th><th>Célula</th><th>Produto</th><th>OP</th><th>Ciclos</th><th>No prazo</th><th>Atrasados</th><th>Setup</th><th>Peças</th><th>Paradas</th><th>Motivos (quantas vezes)</th><th></th></tr></thead><tbody>${
+    linhas.map(r => { const av = r.prazo + r.atrasado; const mot = [...r.motivos.entries()].sort((a, b) => b[1] - a[1]).map(([m, q]) => `${esc(m)}${q > 1 ? ` <b>×${q}</b>` : ''}`).join(' · ');
+      return `<tr><td>${fmtData(r.dia)}</td><td><strong>${esc(r.celula)}</strong></td><td>${esc(r.produto)}</td><td>${esc(r.op)}</td><td>${r.total}</td><td><span class="badge green">${r.prazo}</span>${av ? ` <span style="font-size:10px;color:var(--text2)">${(r.prazo / av * 100).toFixed(0)}%</span>` : ''}</td><td>${r.atrasado ? `<span class="badge red">${r.atrasado}</span>` : '0'}</td><td>${r.setup || '-'}</td><td>${fmtNum(r.pecas)}</td><td>${r.paradas ? `<span class="badge red">${r.paradas}</span> ${kMin(r.minPar)}` : '-'}</td><td style="white-space:normal;max-width:420px;font-size:11px">${mot || '<span style="color:var(--text2)">—</span>'}</td><td>${lk(r)}</td></tr>`; }).join('')
+  }</tbody></table>`;
+}
+function exportarCiclosCSV() {
+  if (!ciclosHist) return;
+  const { ciclos, paradas } = kFiltro();
+  const vis = document.getElementById('k-vis').value;
+  let cab, linhas, nome;
+  if (vis === 'paradas') {
+    cab = ['Data', 'Célula', 'Produto', 'Início', 'Fim', 'Duração (min)', 'Motivo', 'Quem'];
+    linhas = paradas.map(x => [fmtData(x.dia), x.celula, x.produto || '', x.ini, x.fim || 'aberta', x.min, x.motivo, x.usuario]); nome = 'paradas';
+  } else {
+    cab = ['Data', 'Célula', 'Produto', 'OP', 'Contagem', 'Ciclo', 'Hora prevista', 'Situação', 'Peças', 'Fator', 'Motivo / observação', 'Editado pelo líder', 'Quem'];
+    linhas = ciclos.map(k => [fmtData(k.dia), k.celula, k.produto || '', k.num_op || '', k.rodada, k.numero, k.hora, K_NOME[k.estado], k.pesados ?? '', k.fator, (k.observacao || '').replace(/[\r\n]/g, ' '), k.manual ? 'sim' : '', k.usuario || '']); nome = 'ciclos';
+  }
+  if (!linhas.length) return toast('Nada para exportar', 'warn');
+  const csv = [cab, ...linhas].map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(';')).join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = `${nome}_${document.getElementById('k-de').value}_a_${document.getElementById('k-ate').value}.csv`; a.click();
+  toast('CSV exportado!');
 }
 
 /* ---------- histórico ---------- */
@@ -801,6 +920,8 @@ function exportarCSV() {
   const hoje = isoHoje();
   document.getElementById('h-de').value = addDias(hoje, -13);
   document.getElementById('h-ate').value = addDias(hoje, 7);
+  document.getElementById('k-de').value = addDias(hoje, -6);
+  document.getElementById('k-ate').value = hoje;
   await loadUser();
   await carregarHistorico();
 })();
