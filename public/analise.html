@@ -98,7 +98,7 @@ tbody tr { cursor: pointer; } tbody tr:hover { background: var(--hover); }
       <span><i style="background:#F26D6D;border-radius:50%"></i>Ciclo atrasado</span>
       <span><i style="background:#F0B429;border-radius:50%"></i>Setup</span>
       <span><i style="background:#2C5570;border-radius:50%"></i>Ciclo futuro</span>
-      <span style="color:var(--t3)">Tempo de saída: barra verde ≤ takt por peça · vermelha acima do takt</span>
+      <span style="color:var(--t3)">Tempo de saída: uma barra por ciclo (produto que sai de 2 em 2 conta até a última peça do par) · verde ≤ takt do ciclo · vermelha acima · amarela = ciclo ainda incompleto</span>
     </div>
     <div id="graf"></div>
   </div>
@@ -252,17 +252,26 @@ function desenharGrafico(manterZoom) {
     return { value: [t, n], _p: p };
   });
 
-  // tempo de saída x takt por peça
-  const saida = boas.filter(p => p.saida_min != null).map(p => {
-    const o = D.ordens.find(x => x.id === p.ordem_id) || D.ordens[D.ordens.length - 1];
-    const tp = o ? o.takt_min / o.fator : 0;
-    return { value: [ms(p.hora), p.saida_min], itemStyle: { color: tp && p.saida_min > tp * 1.0001 ? '#F26D6D' : '#34D399' }, _p: p, _tp: tp };
-  });
+  // tempo de saída x takt — por CICLO: quando o produto sai em lotes (fator 2, 3…), as peças do mesmo ciclo são
+  // bipadas uma logo após a outra; o que vale é o tempo até a ÚLTIMA peça do lote, comparado com o takt do ciclo.
+  const saida = [];
+  let maiorFator = 1;
+  for (const o of (D.ordens.length ? D.ordens : [{ id: null, fator: 1, takt_min: 0 }])) {
+    const f = Math.max(1, o.fator || 1); maiorFator = Math.max(maiorFator, f);
+    const ps = boas.filter(p => p.saida_min != null && (p.ordem_id === o.id || o.id == null));
+    for (let i = 0; i < ps.length; i += f) {
+      const lote = ps.slice(i, i + f), ult = lote[lote.length - 1], completo = lote.length === f;
+      const tempo = Math.round(lote.reduce((t, p) => t + p.saida_min, 0) * 100) / 100;
+      const cor = !completo ? '#F0B429' : (o.takt_min && tempo > o.takt_min * 1.0001 ? '#F26D6D' : '#34D399');
+      saida.push({ value: [ms(ult.hora), tempo], itemStyle: { color: cor, opacity: completo ? 1 : .6 }, _lote: lote, _takt: o.takt_min, _f: f, _completo: completo, _nc: i / f + 1 });
+    }
+  }
+  saida.sort((a, b) => a.value[0] - b.value[0]);
   const taktLinha = [];
   D.ordens.forEach((o, i) => {
     const a = o.hora_inicio ? ms(o.hora_inicio) : (o.iniciada_em ? ms(o.iniciada_em) : T0);
     const b = o.hora_fim ? ms(o.hora_fim) : (o.encerrada_em ? ms(o.encerrada_em) : T1);
-    taktLinha.push([Math.max(T0, a), o.takt_min / o.fator], [Math.min(T1, b), o.takt_min / o.fator]);
+    taktLinha.push([Math.max(T0, a), o.takt_min], [Math.min(T1, b), o.takt_min]);
     if (i < D.ordens.length - 1) taktLinha.push([Math.min(T1, b), null]);
   });
 
@@ -273,9 +282,9 @@ function desenharGrafico(manterZoom) {
   D.ciclos.forEach((k, i) => {
     let segs = [[inicioCiclo(i), ms(k.hora)]];
     for (const [a, b] of ints) segs = segs.flatMap(([x, y]) => (y <= a || x >= b) ? [[x, y]] : [[x, Math.max(x, a)], [Math.min(y, b), y]].filter(s => s[1] > s[0]));
-    segs.forEach((s, j) => gantt.push({ value: [s[0], s[1], 1, j === segs.length - 1 ? k.n : ''], itemStyle: { color: COR[k.estado] || COR.fechado, opacity: k.estado === 'futuro' ? .45 : .9 }, _k: k }));
+    segs.forEach((s, j) => gantt.push({ value: [s[0], s[1], 1], _txt: j === segs.length - 1 ? String(k.n) : '', itemStyle: { color: COR[k.estado] || COR.fechado, opacity: k.estado === 'futuro' ? .45 : .9 }, _k: k }));
   });
-  D.paradas.forEach(p => gantt.push({ value: [ms(p.ini), p.fim ? ms(p.fim) : ate, 0, p.motivo], itemStyle: { color: 'rgba(242,109,109,.85)' }, _par: p }));
+  D.paradas.forEach(p => gantt.push({ value: [ms(p.ini), p.fim ? ms(p.fim) : ate, 0], _txt: p.motivo || '', itemStyle: { color: 'rgba(242,109,109,.85)' }, _par: p }));
 
   // pesos
   const temPeso = D.pecas.some(p => p.peso_kg != null);
@@ -302,7 +311,7 @@ function desenharGrafico(manterZoom) {
   const grids = [], xAxes = [], yAxes = [];
   let y = topo;
   const faixaX = { type: 'time', min: T0, max: T1, axisLabel: { color: '#A2BCC3', formatter: v => hm(v), hideOverlap: true }, axisLine: { lineStyle: { color: '#2C5570' } }, splitLine: { show: false }, axisPointer: { label: { formatter: p => hms(p.value) } } };
-  const titulos = ['Produção acumulada — programado x real (peças)', 'Tempo de saída de cada peça x takt (min)', 'Linha do tempo — ciclos e paradas', 'Peso de cada peça (kg)'];
+  const titulos = ['Produção acumulada — programado x real (peças)', maiorFator > 1 ? `Tempo de saída de cada ciclo (${maiorFator} peças por ciclo) x takt do ciclo (min)` : 'Tempo de saída de cada peça x takt (min)', 'Linha do tempo — ciclos e paradas', 'Peso de cada peça (kg)'];
   for (let i = 0; i < nG; i++) {
     const hh = h * alt[i] / 100;
     grids.push({ left: 64, right: 28, top: y, height: hh, containLabel: false });
@@ -325,7 +334,7 @@ function desenharGrafico(manterZoom) {
     { name: 'Real', type: 'line', xAxisIndex: 0, yAxisIndex: 0, step: 'end', showSymbol: boas.length <= 150, symbolSize: 5, data: real, lineStyle: { color: '#34D399', width: 2.5 }, itemStyle: { color: '#34D399' }, areaStyle: { color: 'rgba(52,211,153,.07)' }, z: 4 },
     { name: 'Peso incorreto', type: 'scatter', xAxisIndex: 0, yAxisIndex: 0, data: ruins, symbol: 'diamond', symbolSize: 11, itemStyle: { color: '#F26D6D' }, z: 5 },
     { name: 'Tempo de saída', type: 'bar', xAxisIndex: 1, yAxisIndex: 1, data: saida, barMaxWidth: 14, barMinWidth: 2, markArea: faixas, z: 3 },
-    { name: 'Takt por peça', type: 'line', xAxisIndex: 1, yAxisIndex: 1, data: taktLinha, showSymbol: false, step: false, lineStyle: { color: '#56B6E0', width: 2, type: 'dashed' }, itemStyle: { color: '#56B6E0' }, connectNulls: false, z: 4 },
+    { name: 'Takt do ciclo', type: 'line', xAxisIndex: 1, yAxisIndex: 1, data: taktLinha, showSymbol: false, step: false, lineStyle: { color: '#56B6E0', width: 2, type: 'dashed' }, itemStyle: { color: '#56B6E0' }, connectNulls: false, z: 4 },
     { name: 'Linha do tempo', type: 'custom', xAxisIndex: 2, yAxisIndex: 2, data: gantt, encode: { x: [0, 1], y: 2 }, markArea: { silent: true, data: [...areaInt] }, z: 3,
       renderItem: (params, api) => {
         const a = api.coord([api.value(0), api.value(2)]), b = api.coord([api.value(1), api.value(2)]);
@@ -333,7 +342,7 @@ function desenharGrafico(manterZoom) {
         const w = Math.max(1.5, b[0] - a[0] - 1);
         const rect = echarts.graphic.clipRectByRect({ x: a[0], y: a[1] - alt / 2, width: w, height: alt }, { x: params.coordSys.x, y: params.coordSys.y, width: params.coordSys.width, height: params.coordSys.height });
         if (!rect) return;
-        const txt = String(api.value(3) == null ? '' : api.value(3));
+        const txt = (gantt[params.dataIndex] || {})._txt || '';
         return { type: 'rect', shape: rect, style: api.style({ text: w > 26 ? txt : '', fontSize: 10, textFill: '#0A1620', fontWeight: 700 }), styleEmphasis: { stroke: '#fff', lineWidth: 1 } };
       } },
     ...(temPeso ? [{ name: 'Peso', type: 'scatter', xAxisIndex: 3, yAxisIndex: 3, data: pesos, symbolSize: 7, markArea: { silent: true, data: bandaPeso }, z: 4 }] : [])
@@ -381,7 +390,7 @@ function ajustarY() {
   }
   m = Math.max(m, borda);
   const sa = serie('Tempo de saída').map(v).filter(p => p[0] >= a && p[0] <= b).map(p => p[1]);
-  const tk = serie('Takt por peça').map(v).filter(p => p[1] != null).map(p => p[1]);
+  const tk = serie('Takt do ciclo').map(v).filter(p => p[1] != null).map(p => p[1]);
   const y1 = Math.max(0.1, ...sa, ...tk) * 1.2;
   CHART.setOption({ yAxis: [{ max: Math.max(5, Math.ceil(m * 1.12)) }, { max: Math.round(y1 * 100) / 100 }] });
 }
@@ -420,8 +429,13 @@ function tooltip(ps) {
     if (p.seriesName === 'Real' && d._p) L.push(`${p.marker} Peça nº ${d._p.n} registrada: série ${esc(d._p.serie)}`);
     else if (p.seriesName === 'Programado' || p.seriesName === 'Programado (restante)' || p.seriesName === 'Real') continue;
     else if (p.seriesName === 'Peso incorreto' && d._p) L.push(`${p.marker} Peso incorreto: série ${esc(d._p.serie)} · ${fmt(d._p.peso_kg, 3)} kg`);
-    else if (p.seriesName === 'Tempo de saída' && d._p) L.push(`${p.marker} Peça nº ${d._p.n} (${esc(d._p.serie)}): saída em <b>${fmt(d._p.saida_min, 2)} min</b>${d._tp ? ' · takt ' + fmt(d._tp, 2) + ' min/pç' : ''}`);
-    else if (p.seriesName === 'Takt por peça' && p.value[1] != null) L.push(`${p.marker} Takt por peça: ${fmt(p.value[1], 2)} min`);
+    else if (p.seriesName === 'Tempo de saída' && d._lote) {
+      const series = d._lote.map(q => esc(q.serie)).join(' + ');
+      L.push(d._f > 1
+        ? `${p.marker} Ciclo de ${d._f} peças (${series}): saída em <b>${fmt(p.value[1], 2)} min</b>${d._takt ? ' · takt do ciclo ' + fmt(d._takt, 2) + ' min' : ''}${d._completo ? '' : ` · <span style="color:#F0B429">incompleto (${d._lote.length} de ${d._f})</span>`}`
+        : `${p.marker} Peça nº ${d._lote[0].n} (${series}): saída em <b>${fmt(p.value[1], 2)} min</b>${d._takt ? ' · takt ' + fmt(d._takt, 2) + ' min' : ''}`);
+    }
+    else if (p.seriesName === 'Takt do ciclo' && p.value[1] != null) L.push(`${p.marker} Takt do ciclo: ${fmt(p.value[1], 2)} min`);
     else if (p.seriesName === 'Linha do tempo' && d._k) L.push(`<span style="color:${COR[d._k.estado]}">●</span> Ciclo ${d._k.n} (${d._k.hora.slice(0, 5)}): <b>${NOME[d._k.estado]}</b>${d._k.pecas != null ? ' · ' + d._k.pecas + ' pç' : ''}${d._k.obs && !/^Setup/.test(d._k.obs) ? '<br><small>' + esc(d._k.obs) + '</small>' : ''}`);
     else if (p.seriesName === 'Peso' && d._p) L.push(`${p.marker} Peso ${fmt(d._p.peso_kg, 3)} kg · série ${esc(d._p.serie)}${d._p.peso_padrao != null ? ' · padrão ' + fmt(d._p.peso_padrao, 3) + ' ± ' + fmt(d._p.tol || 0, 3) : ''} ${d._p.ok === false ? '<span style="color:#F26D6D">✗ fora</span>' : '✓'}`);
   }

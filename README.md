@@ -426,6 +426,25 @@ enquanto rodam e vermelhas quando paradas.
   guardados para sempre. Consulta: `GET /api/cadenciador-central/pecas-historico?serie=` ou `?de=&ate=`.
 - Análise do dia: o bloco do ciclo na linha do tempo agora é cortado nos intervalos (café/almoço não contam no ciclo).
 
+## Subida protegida contra banco travado (v27)
+
+- Ao subir, o servidor encerra conexões que ficaram presas no meio de uma transação há mais de 30 s (por exemplo da versão
+  anterior ainda rodando durante o deploy) e nunca espera mais de 10 s por uma tabela ocupada (tenta de novo). Antes, uma
+  conexão presa fazia a preparação do banco esperar para sempre e o site ficava carregando.
+- O pool de conexões passa a encerrar sozinho qualquer transação parada por mais de 2 min.
+- Arquivos: `db/schema.js`, `db/index.js`. Nenhum dado é alterado.
+
+## Tempo de saída por ciclo e balança sempre automática (v28)
+
+- **Análise do dia**: o gráfico "Tempo de saída" agora é **por ciclo**. Produto que sai de 2 em 2 (fator de ciclo 2, 3…)
+  tem as peças do mesmo ciclo bipadas em seguida; a barra passa a medir o tempo até a **última peça do lote** e compara
+  com o **takt do ciclo** (antes eram duas barras por ciclo: uma alta e uma de segundos). Lote ainda incompleto fica amarelo.
+  Corrigido também o rótulo "NaN" no bloco do ciclo cortado pelo intervalo.
+- **Balança**: o tablet/PC que já teve a balança ligada passa a reconectar **sempre sozinho** — ao abrir a tela, na troca de
+  turno, quando entra outra programação, quando o cabo volta ou a tela volta a ficar visível — mesmo que a célula daquele
+  tablet não esteja em "bipar + pesar" naquele momento (a balança dali serve as peças das outras células).
+- Arquivos: `public/analise.html`, `public/cadenciador-celula.html`.
+
 ## Subir no GitHub
 
 ```bash

@@ -319,7 +319,7 @@ body[data-sit="parada"] .p-sit { background: #ff9c9c; color: #2a0000; }
 
 <script src="/js/core.js"></script>
 <script src="/js/cadc.js?v=10"></script>
-<script src="/js/balanca.js?v=4"></script>
+<script src="/js/balanca.js?v=5"></script>
 <script>
 /* ═══════════ Identidade do tablet ═══════════ */
 
@@ -533,8 +533,19 @@ function pintarBalanca() {
   t.innerHTML = e === 'lendo' ? `<b>${kgTxt(L.kg)} kg</b>` : e === 'sem-sinal' ? 'Balança sem sinal' : e === 'abrindo' ? 'Abrindo balança…' : e === 'erro' ? 'Balança: ' + (bal.msgErro || 'erro') : (Balanca.usaUsb ? 'Conectar balança (USB)' : 'Conectar balança');
 }
 $('pBal').onclick = () => { if (SIMULAR) return; if (bal.estado === 'lendo') return; bal.escolher(); };
-setInterval(pintarBalanca, 700);
-setInterval(() => { if (!SIMULAR && PRECISA_BALANCA && (bal.estado === 'desligada' || bal.estado === 'erro')) bal.religar(); }, 5000);
+/* Este aparelho já teve a balança ligada? Então ela reconecta SEMPRE sozinha — ao abrir a tela, na troca de turno,
+   quando começa outra programação ou quando o cabo volta — mesmo que a célula deste tablet não esteja em
+   "bipar + pesar" naquele momento (a balança daqui também serve as peças das outras células). */
+const balLembrada = () => { try { return localStorage.getItem('balanca_neste_aparelho') === '1'; } catch (e) { return false; } };
+const querBalanca = () => PRECISA_BALANCA || balLembrada();
+function tentarBalanca() { if (!SIMULAR && Balanca.suportado && querBalanca() && (bal.estado === 'desligada' || bal.estado === 'erro')) bal.religar(); }
+setInterval(() => {
+  pintarBalanca();
+  if (bal.estado === 'lendo' && !balLembrada()) { try { localStorage.setItem('balanca_neste_aparelho', '1'); } catch (e) { /* sem armazenamento */ } }
+}, 700);
+setInterval(tentarBalanca, 5000);
+setTimeout(tentarBalanca, 1200);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) tentarBalanca(); });
 if (SIMULAR) { $('simular').style.display = 'flex'; setInterval(() => novaLeitura({ kg: parseFloat($('simPeso').value) || 0, est: true }), 200); }
 
 function tomErro() {
@@ -741,7 +752,7 @@ function aplicar(r, t0, t1) {
   const c = r.celula;
   if (Array.isArray(r.pecas)) { PECAS = r.pecas; }
   PRECISA_BALANCA = c.modo_contagem === 'pesar';
-  if (PRECISA_BALANCA && !SIMULAR && Balanca.suportado && bal.estado === 'desligada') bal.religar();
+  tentarBalanca();
   if (c.igual && !(CEL && CEL.id === c.id)) { CEL = null; return; }     // falta a grade: pede completa na próxima
   if (c.igual && CEL && CEL.id === c.id) {
     CEL = { ...CEL, ...c, ciclos: CEL.ciclos, turno: CEL.turno, marcas: CEL.marcas, anteriores: CEL.anteriores };
