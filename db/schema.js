@@ -379,6 +379,7 @@ ALTER TABLE cadc_ordens ADD COLUMN IF NOT EXISTS hora_fim TIME;
 /* Ciclos de setup no início da programação: a linha ainda está enchendo (um posto depende do outro).
    Esses ciclos não contam para nada: nem planejado, nem meta, nem atrasado. */
 ALTER TABLE cadc_ordens ADD COLUMN IF NOT EXISTS ciclos_setup INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE cadc_ordens ADD COLUMN IF NOT EXISTS modo_contagem VARCHAR(10);
 
 /* Ciclo no prazo x atrasado: no fim de cada ciclo o sistema confere se alguma peça da célula
    foi pesada dentro do prazo do takt. Sem peça = ciclo ATRASADO (fica no histórico).

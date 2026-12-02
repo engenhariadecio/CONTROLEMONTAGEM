@@ -319,7 +319,7 @@ body[data-sit="parada"] .p-sit { background: #ff9c9c; color: #2a0000; }
 
 <script src="/js/core.js"></script>
 <script src="/js/cadc.js?v=10"></script>
-<script src="/js/balanca.js?v=2"></script>
+<script src="/js/balanca.js?v=3"></script>
 <script>
 /* ═══════════ Identidade do tablet ═══════════ */
 
@@ -529,7 +529,7 @@ function pintarBalanca() {
   if (!mostrar) return;
   const e = SIMULAR ? 'lendo' : bal.estado;
   b.classList.toggle('lendo', e === 'lendo'); b.classList.toggle('erro', e === 'erro' || (!Balanca.suportado && !SIMULAR));
-  if (!Balanca.suportado && !SIMULAR) { t.textContent = 'Balança: este aparelho não lê USB (use Chrome/Edge no Windows)'; return; }
+  if (!Balanca.suportado && !SIMULAR) { t.textContent = 'Balança: este navegador não lê USB (use o Chrome — no PC ou no tablet Android)'; return; }
   t.innerHTML = e === 'lendo' ? `<b>${kgTxt(L.kg)} kg</b>` : e === 'sem-sinal' ? 'Balança sem sinal' : e === 'abrindo' ? 'Abrindo balança…' : e === 'erro' ? 'Balança: ' + (bal.msgErro || 'erro') : 'Conectar balança';
 }
 $('pBal').onclick = () => { if (SIMULAR) return; if (bal.estado === 'lendo') return; bal.escolher(); };

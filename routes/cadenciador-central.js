@@ -665,6 +665,8 @@ function lerCamposOrdem(b) {
   if (tem('horas_operador')) c.horas_operador = numOuNulo(b.horas_operador);
   if (tem('meta')) c.meta = numOuNulo(b.meta);
   if (tem('ciclos_setup')) { const n = parseInt(b.ciclos_setup, 10); c.ciclos_setup = Number.isFinite(n) && n > 0 ? Math.min(500, n) : 0; }
+  // como a célula vai contar nesta programação: 'takt' | 'bipar' | 'pesar' (vazio = mantém o que a célula já usa)
+  if (tem('modo_contagem')) c.modo_contagem = ['takt', 'bipar', 'pesar'].includes(b.modo_contagem) ? b.modo_contagem : null;
   if (tem('obs')) c.obs = texto(b.obs, 500) || null;
   if (tem('repetir')) c.repetir = !!b.repetir;
   if (tem('tablets')) {
@@ -834,6 +836,13 @@ async function ativarOrdem(o, turno, { por = null, userId = null } = {}) {
         WHERE celula_id=$1 AND fim IS NULL`, [celId]);
   }
   await pool.query('UPDATE cadc_ordens SET celula_id=$2 WHERE id=$1', [o.id, celId]);
+  // Modo de contagem escolhido ao programar (só takt / só bipar / bipar + pesar) passa para a célula
+  if (['takt', 'bipar', 'pesar'].includes(o.modo_contagem)) {
+    const ligaContagem = o.modo_contagem !== 'takt' && !(cel && cel.usa_balanca);
+    await pool.query(
+      `UPDATE cadc_celulas SET modo_contagem=$2, usa_balanca=$3, contagem_desde = CASE WHEN $4 THEN NOW() ELSE contagem_desde END,
+              versao=versao+1, updated_at=NOW() WHERE id=$1`, [celId, o.modo_contagem, o.modo_contagem !== 'takt', ligaContagem]);
+  }
   // Tablets escolhidos na programação vão sozinhos para a célula — ninguém precisa ir até eles
   if (Array.isArray(o.tablets) && o.tablets.length) {
     await pool.query(
@@ -955,12 +964,12 @@ async function criarOrdem(body, req) {
   const r = await pool.query(
     `INSERT INTO cadc_ordens (celula_nome, data, turno_id, produto_id, produto_nome, takt_manual, num_op, serie_inicial,
                               serie_final, cod_decio, operadores, horas_operador, meta, obs, repetir, status,
-                              criado_por, criado_por_id, tablets, hora_inicio, hora_fim, ciclos_setup)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'programada',$16,$17,$18,$19,$20,$21) RETURNING id`,
+                              criado_por, criado_por_id, tablets, hora_inicio, hora_fim, ciclos_setup, modo_contagem)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'programada',$16,$17,$18,$19,$20,$21,$22) RETURNING id`,
     [c.celula_nome, dia, c.turno_id, c.produto_id, prod.nome, c.takt_manual ?? null, c.num_op ?? null,
      c.serie_inicial ?? null, c.serie_final ?? null, cod, c.operadores ?? null, c.horas_operador ?? null,
      c.meta ?? null, c.obs ?? null, !!c.repetir, req ? quem(req) : null, req ? req.session.userId || null : null,
-     c.tablets ?? null, c.hora_inicio ?? null, c.hora_fim ?? null, c.ciclos_setup ?? 0]);
+     c.tablets ?? null, c.hora_inicio ?? null, c.hora_fim ?? null, c.ciclos_setup ?? 0, c.modo_contagem ?? null]);
   memo.turnosEm = 0;
   await motor(true);
   return umaOrdem(r.rows[0].id);

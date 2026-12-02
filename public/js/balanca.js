@@ -3,8 +3,13 @@
    do computador, direto no navegador (Chrome ou Edge).
 
    Funciona com:
-   • kit Novus USB-i485 (o sinal chega invertido e é "desembaralhado" aqui);
+   • kit Novus USB-i485 / Waveshare USB-RS485/422 (o sinal chega invertido e é "desembaralhado" aqui);
    • cabo Urano RS232/USB ou conversor USB-TTL (sinal normal).
+
+   Dois caminhos até o conversor:
+   • PC Windows (Chrome/Edge): porta serial (Web Serial);
+   • tablet Android (Chrome): WebUSB falando direto com o chip FTDI do conversor,
+     porque o Android não tem porta serial para o navegador.
 
    O computador pede o peso várias vezes por segundo (caractere 05h),
    então a leitura é em tempo real, sem apertar ENVIA.
@@ -31,13 +36,22 @@ class Balanca {
     this.memoria = new Map();        // mensagens já decifradas (o mesmo peso se repete muito)
     this.msgErro = '';
     this._relogios = [];
-    if (Balanca.suportado) {
+    this.usb = null;                 // aparelho WebUSB (tablet Android)
+    if (Balanca.temSerial) {
       navigator.serial.addEventListener('disconnect', e => { if (this.porta && e.target === this.porta) this._caiu('Cabo USB da balança foi desligado'); });
       navigator.serial.addEventListener('connect', () => { if (!this.ativo) this.religar(); });
     }
+    if (Balanca.temUsb) {
+      navigator.usb.addEventListener('disconnect', e => { if (this.usb && e.device === this.usb) this._caiu('Cabo USB da balança foi desligado'); });
+      navigator.usb.addEventListener('connect', () => { if (!this.ativo) this.religar(); });
+    }
   }
 
-  static get suportado() { return typeof navigator !== 'undefined' && 'serial' in navigator; }
+  static get temSerial() { return typeof navigator !== 'undefined' && !!navigator.serial; }
+  static get temUsb() { return typeof navigator !== 'undefined' && !!navigator.usb; }
+  /** PC com porta serial OU tablet com WebUSB */
+  static get suportado() { return Balanca.temSerial || Balanca.temUsb; }
+  static get FTDI() { return 0x0403; }
 
   _mudar(estado, msg = '') {
     if (estado === this.estado && msg === this.msgErro) return;
@@ -45,25 +59,40 @@ class Balanca {
     try { this.aoMudar(estado, msg); } catch (e) { console.error(e); }
   }
 
-  /** Reabre a porta que este computador já autorizou (sem precisar de clique). */
+  /** Reabre a porta/aparelho que este computador ou tablet já autorizou (sem precisar de clique). */
   async religar() {
     if (!Balanca.suportado || this.ativo || this._abrindo) return false;
-    let portas = [];
-    try { portas = await navigator.serial.getPorts(); } catch (e) { return false; }
-    if (!portas.length) return false;
-    const preferida = Balanca._lembrada();
-    const p = portas.find(x => Balanca._chave(x) === preferida) || portas[0];
-    return this._abrir(p);
+    if (Balanca.temSerial) {
+      let portas = [];
+      try { portas = await navigator.serial.getPorts(); } catch (e) { portas = []; }
+      if (portas.length) {
+        const preferida = Balanca._lembrada();
+        const p = portas.find(x => Balanca._chave(x) === preferida) || portas[0];
+        return this._abrir(p);
+      }
+    }
+    if (Balanca.temUsb) {
+      let devs = [];
+      try { devs = (await navigator.usb.getDevices()).filter(d => d.vendorId === Balanca.FTDI); } catch (e) { devs = []; }
+      if (devs.length) return this._abrirUsb(devs[0]);
+    }
+    return false;
   }
 
-  /** Abre a janela do navegador para escolher a porta USB (só funciona a partir de um clique). */
+  /** Abre a janela do navegador para escolher a porta/conversor USB (só funciona a partir de um toque). */
   async escolher() {
-    if (!Balanca.suportado) { this._mudar('erro', 'Use o Chrome ou o Edge neste computador'); return false; }
-    let p;
-    try { p = await navigator.serial.requestPort(); } catch (e) { return false; }     // fechou a janela sem escolher
+    if (!Balanca.suportado) { this._mudar('erro', 'Use o Chrome ou o Edge (PC) ou o Chrome (tablet Android)'); return false; }
+    if (Balanca.temSerial) {
+      let p;
+      try { p = await navigator.serial.requestPort(); } catch (e) { return false; }     // fechou a janela sem escolher
+      await this.desligar();
+      try { localStorage.setItem('balanca_porta', Balanca._chave(p)); } catch (e) { /* sem armazenamento */ }
+      return this._abrir(p);
+    }
+    let d;
+    try { d = await navigator.usb.requestDevice({ filters: [{ vendorId: Balanca.FTDI }] }); } catch (e) { return false; }
     await this.desligar();
-    try { localStorage.setItem('balanca_porta', Balanca._chave(p)); } catch (e) { /* sem armazenamento */ }
-    return this._abrir(p);
+    return this._abrirUsb(d);
   }
 
   static _chave(p) { try { const i = p.getInfo(); return (i.usbVendorId || 0) + ':' + (i.usbProductId || 0); } catch (e) { return ''; } }
@@ -89,12 +118,73 @@ class Balanca {
     return true;
   }
 
+  /* ---------- WebUSB: chip FTDI (FT232R) do conversor, usado no tablet Android ---------- */
+  _ctrl(req, val, idx = 0) { return this.usb.controlTransferOut({ requestType: 'vendor', recipient: 'device', request: req, value: val, index: idx }); }
+  async _abrirUsb(d) {
+    this._abrindo = true;
+    this._mudar('abrindo');
+    try {
+      await d.open();
+      if (d.configuration === null) await d.selectConfiguration(1);
+      const itf = d.configuration.interfaces[0];
+      this._iface = itf.interfaceNumber; this._epIn = 1; this._epOut = 2;
+      for (const ep of itf.alternates[0].endpoints) { if (ep.direction === 'in') this._epIn = ep.endpointNumber; else this._epOut = ep.endpointNumber; }
+      await d.claimInterface(this._iface);
+      this.usb = d;
+      await this._ctrl(0x00, 0);                                   // reset
+      const div = Math.round(3000000 * 8 / this.baud);             // divisor em oitavos (9600 → 312,5)
+      const fracao = { 0: 0, 4: 0x4000, 2: 0x8000, 1: 0xC000 }[div & 7] || 0;   // parte fracionária que o FTDI aceita (0, ½, ¼, ⅛)
+      await this._ctrl(0x03, ((div >> 3) & 0x3FFF) | fracao, 0);   // 9600 → 0x4138
+      await this._ctrl(0x04, 8 | (2 << 11), 0);                    // 8 bits, sem paridade, 2 stop
+      await this._ctrl(0x02, 0, 0);                                // sem controle de fluxo
+      await this._ctrl(0x09, 4, 0);                                // latência 4 ms
+      await this._ctrl(0x00, 1); await this._ctrl(0x00, 2);        // limpa RX e TX
+    } catch (e) {
+      this._abrindo = false; this.usb = null;
+      try { await d.close(); } catch (x) { /* ok */ }
+      this._mudar('erro', /claim|denied|busy|in use/i.test(e.message || '')
+        ? 'O Android pegou o conversor antes do navegador. Desligue e ligue o cabo OTG e toque de novo.' : 'Não consegui abrir o conversor USB: ' + e.message);
+      return false;
+    }
+    this.porta = null; this.ativo = true; this._abrindo = false;
+    this.buf = []; this.ultLeitura = 0; this.ultRx = 0;
+    this._mudar('sem-sinal');
+    this._lerUsb();
+    this._relogios.push(setInterval(() => this._pedir(), this.pedirCadaMs));
+    this._relogios.push(setInterval(() => this._vigia(), 500));
+    return true;
+  }
+  async _lerUsb() {
+    let falhas = 0;
+    const d = this.usb;
+    while (this.ativo && this.usb === d) {
+      let r;
+      try { r = await d.transferIn(this._epIn, 64); }
+      catch (e) {
+        if (!this.ativo || this.usb !== d) return;
+        if (++falhas > 20) { this._caiu('A balança parou de responder (cabo USB?)'); return; }
+        await new Promise(x => setTimeout(x, 150)); continue;
+      }
+      falhas = 0;
+      if (!r.data || r.data.byteLength <= 2) continue;                  // só os 2 bytes de status do FTDI
+      const b = new Uint8Array(r.data.buffer, r.data.byteOffset, r.data.byteLength);
+      let n = 0;
+      for (let i = 0; i < b.length; i += 64) for (let k = i + 2; k < Math.min(i + 64, b.length); k++) { this.buf.push(b[k]); n++; }
+      if (!n) continue;
+      this.ultRx = Date.now();
+      this._normais(); this._invertidos();
+      if (this.buf.length > 4000) this.buf.splice(0, this.buf.length - 200);
+    }
+  }
+
   async desligar() {
     this.ativo = false;
     this._relogios.forEach(clearInterval); this._relogios = [];
     try { if (this.leitor) await this.leitor.cancel(); } catch (e) { /* já fechou */ }
     await new Promise(r => setTimeout(r, 60));
     try { if (this.porta) await this.porta.close(); } catch (e) { /* já fechou */ }
+    const u = this.usb; this.usb = null;
+    try { if (u) { await u.releaseInterface(this._iface); await u.close(); } } catch (e) { /* já fechou */ }
     this.porta = null;
     this._mudar('desligada');
   }
@@ -104,6 +194,8 @@ class Balanca {
     this._relogios.forEach(clearInterval); this._relogios = [];
     const p = this.porta; this.porta = null;
     try { if (p) p.close().catch(() => {}); } catch (e) { /* já fechou */ }
+    const u = this.usb; this.usb = null;
+    try { if (u) u.close().catch(() => {}); } catch (e) { /* já fechou */ }
     this._mudar('erro', msg);
     // tenta voltar sozinho (cabo recolocado, notebook voltou do descanso…)
     clearTimeout(this._volta);
@@ -111,7 +203,13 @@ class Balanca {
   }
 
   async _pedir() {
-    if (!this.ativo || !this.porta || !this.porta.writable || this._escrevendo) return;
+    if (!this.ativo || this._escrevendo) return;
+    if (this.usb) {
+      this._escrevendo = true;
+      try { await this.usb.transferOut(this._epOut, new Uint8Array([0x05])); } catch (e) { /* a leitura acusa se caiu */ }
+      this._escrevendo = false; return;
+    }
+    if (!this.porta || !this.porta.writable) return;
     this._escrevendo = true;
     try { const w = this.porta.writable.getWriter(); await w.write(new Uint8Array([0x05])); w.releaseLock(); }
     catch (e) { /* a leitura acusa se a porta caiu */ }

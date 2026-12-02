@@ -514,6 +514,15 @@ body.adm #tab-central{display:inline-block}
       <div class="form-group"><label>Meta do dia (pç)</label><input id="cc-o-meta" type="number" min="0" step="1" placeholder="opcional"></div>
       <div class="form-group"><label>Ciclos de setup (não contam)</label><input id="cc-o-setup" type="number" min="0" max="500" step="1" placeholder="0" title="Ciclos do início até a linha rodar 100 %: não entram no planejado, na meta nem como atrasados"></div>
     </div>
+    <div class="cc-sub">Como a célula vai contar</div>
+    <div class="form-group">
+      <select id="cc-o-modo" title="Pode ser trocado depois, no cartão da célula">
+        <option value="">(manter como a célula está)</option>
+        <option value="takt">⏱ Só takt time — não conta peça</option>
+        <option value="bipar">🔖 Só bipar a série — conta cada número de série bipado</option>
+        <option value="pesar">⚖️ Bipar + pesar — conta a série e confere o peso na balança</option>
+      </select>
+    </div>
     <div class="cc-dica" id="cc-o-cap-dica"></div>
     <div class="form-group"><label>Observação</label><input id="cc-o-obs" maxlength="500" placeholder="Ex.: aguardando material, setup às 9h…"></div>
     <label class="cc-check"><input type="checkbox" id="cc-o-rep"> <span>Repetir todo dia útil (segunda a sexta), no mesmo turno, até eu parar</span></label>
@@ -1225,6 +1234,7 @@ function ccProgLinha(c) {
   const l2 = [];
   if (o.meta != null) l2.push(`Meta <b>${fmtNum(o.meta)} pç</b>`);
   if (o.ciclos_setup > 0) l2.push(`Setup <b>${o.ciclos_setup} ciclo${o.ciclos_setup === 1 ? '' : 's'}</b> (não contam)`);
+  if (o.modo_contagem) l2.push({ takt: '⏱ <b>só takt</b>', bipar: '🔖 <b>só bipar</b>', pesar: '⚖️ <b>bipar + pesar</b>' }[o.modo_contagem]);
   if (o.operadores != null) l2.push(`👷 <b>${o.operadores}</b> oper.${o.horas_operador ? ` × ${fmtNum(o.horas_operador)} h = <b>${fmtH(horas)}</b>` : ''}`);
   if (cap != null) l2.push(`capacidade <b>${fmtNum(cap)} pç</b>`);
   if (o.cod_decio) l2.push(`cód. <b>${esc(o.cod_decio)}</b>`);
@@ -1345,7 +1355,7 @@ function ccTurnosAgora() {
 async function cadcProgramar(celNome) {
   await ccRecarregarCadastros();
   ccOrdemEdit = null;
-  ['cc-o-celula', 'cc-o-produto', 'cc-o-takt', 'cc-o-op', 'cc-o-si', 'cc-o-sf', 'cc-o-oper', 'cc-o-horas', 'cc-o-meta', 'cc-o-obs', 'cc-o-hi', 'cc-o-hf', 'cc-o-hf2', 'cc-o-setup'].forEach(i => ccS(i, ''));
+  ['cc-o-celula', 'cc-o-produto', 'cc-o-takt', 'cc-o-op', 'cc-o-si', 'cc-o-sf', 'cc-o-oper', 'cc-o-horas', 'cc-o-meta', 'cc-o-obs', 'cc-o-hi', 'cc-o-hf', 'cc-o-hf2', 'cc-o-setup', 'cc-o-modo'].forEach(i => ccS(i, ''));
   document.getElementById('cc-o-bloco-fim').style.display = 'none';
   document.getElementById('cc-o-rep').checked = false;
   document.getElementById('cc-o-titulo').textContent = '＋ Programar célula';
@@ -1377,6 +1387,7 @@ async function cadcProgEditar(id) {
   document.getElementById('cc-o-bloco-fim').style.display = rodando ? '' : 'none';
   ccS('cc-o-op', o.num_op); ccS('cc-o-si', o.serie_inicial); ccS('cc-o-sf', o.serie_final);
   ccS('cc-o-oper', o.operadores); ccS('cc-o-horas', o.horas_operador); ccS('cc-o-meta', o.meta); ccS('cc-o-obs', o.obs); ccS('cc-o-setup', o.ciclos_setup || '');
+  ccS('cc-o-modo', o.modo_contagem || '');
   document.getElementById('cc-o-rep').checked = !!o.repetir;
   document.getElementById('cc-o-tabs-bloco').style.display = rodando ? 'none' : '';
   if (!rodando) cadcProgTablets(o.tablets || []);
@@ -1408,6 +1419,9 @@ function cadcProgCelula() {
     if (!ccV('cc-o-oper') && c.operadores) ccS('cc-o-oper', c.operadores);
     if (!ccV('cc-o-horas') && c.horas_operador) ccS('cc-o-horas', c.horas_operador);
   }
+  // sugere o modo de contagem que a célula já usa (se ela existe no cadenciador)
+  const cc = ((ccVisao && ccVisao.celulas) || []).find(x => x.nome.toLowerCase() === ccV('cc-o-celula').toLowerCase());
+  if (cc && !ccOrdemEdit) ccS('cc-o-modo', cc.modo_contagem || 'takt');
   cadcProgDica();
 }
 
@@ -1483,6 +1497,7 @@ async function cadcProgSalvar() {
   if (!rodando) Object.assign(corpo, {
     celula_nome: ccV('cc-o-celula'), produto_id: Number(ccV('cc-o-produto')) || null, turno_id: Number(ccV('cc-o-turno')) || null,
     takt_min: ccV('cc-o-takt'), data: ccV('cc-o-data'), hora_inicio: ccV('cc-o-hi'), hora_fim: ccV('cc-o-hf'), ciclos_setup: ccV('cc-o-setup') || 0,
+    modo_contagem: ccV('cc-o-modo') || null,
     tablets: [...document.querySelectorAll('#cc-o-tabs input:checked')].map(i => Number(i.value))
   });
   if (rodando) corpo.hora_fim = ccV('cc-o-hf2');

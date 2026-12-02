@@ -377,6 +377,26 @@ enquanto rodam e vermelhas quando paradas.
 - Biblioteca de gráficos **ECharts 5.5.1** servida pelo próprio sistema (`public/js/vendor/echarts.min.js`): funciona sem internet.
 - Banco: nenhuma tabela nova — a página lê o que já é gravado (ciclos, pesagens, paradas, programações).
 
+## Balança no tablet Android (v22)
+
+- O `balanca.js` agora tem dois caminhos até o conversor USB→RS485/422 (Novus i485, Waveshare): **porta serial** no PC
+  Windows (Chrome/Edge, como antes) e **WebUSB** no tablet Android (Chrome), falando direto com o chip **FTDI** do
+  conversor — o Android não tem porta serial para o navegador. O mesmo botão **⚖️ Conectar balança** da tela da célula
+  serve para os dois; o aparelho fica autorizado e reconecta sozinho ao reabrir a tela.
+- Tablet: cabo/hub **OTG com fonte** (conversor + coletora), chave do Waveshare em **422**, fios iguais aos do PC
+  (laranja R−, azul R+ com ponte do GND, branco-laranja no T+ pelo resistor de 10 kΩ). Só Chrome; Samsung Internet,
+  Firefox e iPad não servem.
+- Se o Android segurar o conversor antes do navegador aparece "O Android pegou o conversor…" — desligar e ligar o OTG
+  resolve na maioria dos casos. Conversores com chip CH340/CP210x não são atendidos pelo WebUSB (só FTDI).
+
+## Modo de contagem ao programar (v23)
+
+- No modal **＋ Programar célula** há o bloco **"Como a célula vai contar"**: ⏱ só takt · 🔖 só bipar · ⚖️ bipar + pesar
+  (ou "manter como a célula está"). Já vem sugerido com o modo atual da célula. Quando a programação começa a rodar,
+  a célula assume esse modo (e a contagem passa a valer a partir dali, sem transformar os ciclos anteriores em atrasados).
+  O seletor do cartão da célula continua valendo para trocar no meio do turno.
+- Banco: coluna `cadc_ordens.modo_contagem` (vazia = mantém).
+
 ## Subir no GitHub
 
 ```bash
