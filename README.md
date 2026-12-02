@@ -414,6 +414,18 @@ enquanto rodam e vermelhas quando paradas.
   líder são preservados (`manual`). As paradas já eram gravadas na hora (`cadc_paradas`).
 - Consulta: `GET /api/cadenciador-central/ciclos-historico?de=&ate=[&celula_id=][&produto=]` (PCP só leitura).
 
+## Busca por número de série e histórico de peças (v26)
+
+- Em **Linha de Produção › 📋 Ciclos e motivos** há a caixa **🔎 Buscar número de série**: aceita o número inteiro
+  (JSF0000433645) ou só os dígitos / parte deles (433645). Mostra cada registro daquela série: data e hora, célula, produto,
+  OP, peso lido × peso padrão (com a diferença), se passou ou foi peso incorreto, em que tablet foi bipada — e um cartão por
+  célula/dia com **quantos ciclos atrasados** aquela célula teve naquele dia, com botão **⏰ Atrasados do dia** (abre a lista
+  dos ciclos atrasados daquela célula naquele dia) e **🔎 Análise** (gráfico com zoom).
+- Nova vista **Peças (série e peso)** no mesmo painel, com filtros por período, célula, produto e "peso incorreto"; exporta CSV.
+- Nada é apagado: pesagens (`cadc_pesagens`), ciclos (`cadc_ciclos`, gravação contínua) e paradas (`cadc_paradas`) ficam
+  guardados para sempre. Consulta: `GET /api/cadenciador-central/pecas-historico?serie=` ou `?de=&ate=`.
+- Análise do dia: o bloco do ciclo na linha do tempo agora é cortado nos intervalos (café/almoço não contam no ciclo).
+
 ## Subir no GitHub
 
 ```bash

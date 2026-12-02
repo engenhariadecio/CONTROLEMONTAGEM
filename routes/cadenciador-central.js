@@ -1489,6 +1489,63 @@ router.get('/ciclos-historico', requireAuth, async (req, res) => {
   } catch (e) { console.error('cadc ciclos-historico', e); res.status(500).json({ error: e.message }); }
 });
 
+/* ═════════════════════ PEÇAS (série e peso) — busca e histórico ═════════════════════
+   GET /pecas-historico?serie=433645            → tudo o que foi registrado com essa série (busca parcial pelos números)
+   GET /pecas-historico?de=&ate=[&celula_id=][&produto=]  → todas as peças bipadas/pesadas no período
+   Cada peça vem com a célula, produto, OP, hora, peso lido x padrão, se passou, onde foi bipada e
+   quantos ciclos atrasados aquela célula teve naquele dia (para abrir direto). */
+router.get('/pecas-historico', requireAuth, async (req, res) => {
+  try {
+    const hoje = dataFabrica();
+    const serie = String(req.query.serie || '').trim();
+    const digitos = serie.replace(/\D/g, '').replace(/^0+/, '');
+    const de = DATA_RE.test(String(req.query.de || '')) ? req.query.de : null;
+    const ate = DATA_RE.test(String(req.query.ate || '')) ? req.query.ate : de;
+    const celId = Number(req.query.celula_id) || null;
+    const prod = texto(req.query.produto || '', 120) || null;
+    if (!serie && !de) return res.status(400).json({ error: 'Informe a série ou o período' });
+    const cond = [], par = [];
+    if (serie) {
+      if (digitos) { par.push(digitos); cond.push(`(p.serie_num::text LIKE '%' || $${par.length} || '%' OR p.serie ILIKE '%' || $${par.length} || '%')`); }
+      else { par.push(serie); cond.push(`p.serie ILIKE '%' || $${par.length} || '%'`); }
+    } else {
+      par.push(de, ate); cond.push(`p.data BETWEEN $1::date AND $2::date`);
+    }
+    if (celId) { par.push(celId); cond.push(`p.celula_id = $${par.length}`); }
+    if (prod) { par.push(prod); cond.push(`lower(p.produto_nome) = lower($${par.length})`); }
+    const pecas = (await pool.query(
+      `SELECT p.id, p.serie, p.serie_num, to_char(p.data,'YYYY-MM-DD') AS dia, p.criado_em, p.celula_id, COALESCE(c.nome, p.celula_nome) AS celula,
+              p.produto_nome AS produto, p.cod_decio, COALESCE(p.num_op, o.num_op) AS num_op, p.ordem_id,
+              p.peso_kg::float AS peso_kg, p.peso_padrao::float AS peso_padrao, p.tolerancia::float AS tol, p.ok, p.estacao_nome AS onde, p.usuario
+         FROM cadc_pesagens p LEFT JOIN cadc_celulas c ON c.id = p.celula_id LEFT JOIN cadc_ordens o ON o.id = p.ordem_id
+        WHERE ${cond.join(' AND ')}
+        ORDER BY p.criado_em DESC, p.id DESC LIMIT 5000`, par)).rows.map(x => ({
+          ...x, hora: horaFabrica(new Date(x.criado_em)), criado_em: undefined,
+          dif_kg: x.peso_kg != null && x.peso_padrao != null ? Math.round((x.peso_kg - x.peso_padrao) * 1000) / 1000 : null
+        }));
+    // ciclos atrasados da célula naquele dia (para cada par célula+dia que apareceu)
+    const pares = [...new Set(pecas.map(x => x.celula_id + '|' + x.dia))].filter(x => !x.startsWith('null'));
+    const atrasos = {};
+    if (pares.length) {
+      const r = await pool.query(
+        `SELECT celula_id, to_char(data,'YYYY-MM-DD') AS dia,
+                COUNT(*) FILTER (WHERE (atrasado OR NOT concluido) AND COALESCE(observacao,'') NOT LIKE 'Setup%') AS atrasados,
+                COUNT(*) FILTER (WHERE concluido AND NOT atrasado AND pesados IS NOT NULL) AS no_prazo, COUNT(*) AS total
+           FROM cadc_ciclos WHERE (celula_id::text || '|' || to_char(data,'YYYY-MM-DD')) = ANY($1::text[]) GROUP BY 1, 2`, [pares]);
+      for (const x of r.rows) atrasos[x.celula_id + '|' + x.dia] = { atrasados: Number(x.atrasados), no_prazo: Number(x.no_prazo), total: Number(x.total) };
+    }
+    const paradas = {};
+    if (pares.length) {
+      const r = await pool.query(
+        `SELECT celula_id, (inicio AT TIME ZONE $2)::date::text AS dia, COUNT(*) AS n, COALESCE(SUM(EXTRACT(EPOCH FROM (COALESCE(fim, NOW()) - inicio))), 0)::int AS seg
+           FROM cadc_paradas WHERE (celula_id::text || '|' || (inicio AT TIME ZONE $2)::date::text) = ANY($1::text[]) GROUP BY 1, 2`, [pares, FUSO]);
+      for (const x of r.rows) paradas[x.celula_id + '|' + x.dia] = { n: Number(x.n), min: Math.round(x.seg / 60) };
+    }
+    for (const x of pecas) { const k = x.celula_id + '|' + x.dia; x.ciclos = atrasos[k] || null; x.paradas = paradas[k] || null; }
+    res.json({ ...relogio(), hoje, serie: serie || null, de, ate, total: pecas.length, pecas });
+  } catch (e) { console.error('cadc pecas-historico', e); res.status(500).json({ error: e.message }); }
+});
+
 /* GET /admin/cadastros — turnos e produtos para os seletores */
 router.get('/admin/cadastros', requireAdmin, async (_req, res) => {
   try {

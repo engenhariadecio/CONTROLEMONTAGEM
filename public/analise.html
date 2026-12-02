@@ -267,9 +267,14 @@ function desenharGrafico(manterZoom) {
   });
 
   // linha do tempo: ciclos e paradas (gantt)
-  const gantt = D.ciclos.map((k, i) => ({
-    value: [inicioCiclo(i), ms(k.hora), 1, k.n], itemStyle: { color: COR[k.estado] || COR.fechado, opacity: k.estado === 'futuro' ? .45 : .9 }, _k: k
-  }));
+  // bloco de cada ciclo, cortado nos intervalos (o relógio do ciclo para no café/almoço — o intervalo não conta)
+  const ints = T.intervalos.map(i => [ms(i.ini), ms(i.fim)]).filter(x => x[1] > x[0]);
+  const gantt = [];
+  D.ciclos.forEach((k, i) => {
+    let segs = [[inicioCiclo(i), ms(k.hora)]];
+    for (const [a, b] of ints) segs = segs.flatMap(([x, y]) => (y <= a || x >= b) ? [[x, y]] : [[x, Math.max(x, a)], [Math.min(y, b), y]].filter(s => s[1] > s[0]));
+    segs.forEach((s, j) => gantt.push({ value: [s[0], s[1], 1, j === segs.length - 1 ? k.n : ''], itemStyle: { color: COR[k.estado] || COR.fechado, opacity: k.estado === 'futuro' ? .45 : .9 }, _k: k }));
+  });
   D.paradas.forEach(p => gantt.push({ value: [ms(p.ini), p.fim ? ms(p.fim) : ate, 0, p.motivo], itemStyle: { color: 'rgba(242,109,109,.85)' }, _par: p }));
 
   // pesos
