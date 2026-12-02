@@ -1134,20 +1134,47 @@ ALTER TABLE prod_produtos     ADD COLUMN IF NOT EXISTS ativo BOOLEAN DEFAULT TRU
 ALTER TABLE prod_produtos     ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
 `;
 
+/* Conexões que ficaram presas no meio de uma transação (ex.: a versão anterior do sistema ainda rodando
+   durante o deploy) seguram as tabelas e fariam a preparação do banco esperar para sempre — o site
+   ficaria carregando. Antes de preparar o banco, encerra só essas conexões presas há mais de 30 s. */
+async function soltarConexoesPresas(client) {
+  try {
+    const r = await client.query(
+      `SELECT pg_terminate_backend(pid) AS ok FROM pg_stat_activity
+        WHERE datname = current_database() AND pid <> pg_backend_pid()
+          AND state LIKE 'idle in transaction%' AND state_change < NOW() - INTERVAL '30 seconds'`);
+    if (r.rowCount) console.log(`  ✓ ${r.rowCount} conexão(ões) presa(s) no banco encerrada(s)`);
+  } catch (e) { /* sem permissão: segue */ }
+}
+
 async function initDB() {
   const client = await pool.connect();
   try {
-    await client.query(SQL_BASE);
+    await soltarConexoesPresas(client);
+    // nunca esperar indefinidamente por uma tabela ocupada: tenta de novo em vez de travar a subida
+    await client.query("SET lock_timeout = '10s'");
+    for (let t = 1; ; t++) {
+      try { await client.query(SQL_BASE); break; }
+      catch (e) {
+        if (e.code !== '55P03' || t >= 6) throw e;
+        console.warn(`  ! Banco ocupado (tentativa ${t}) — liberando e tentando de novo`);
+        await soltarConexoesPresas(client);
+      }
+    }
     console.log('  ✓ Tabelas criadas/verificadas');
 
     // Migrações rodam uma a uma: se o banco for novo, todas viram no-op.
     for (const stmt of SQL_MIGRACOES.split(';').map(s => s.trim()).filter(Boolean)) {
-      try {
-        await client.query(stmt);
-      } catch (e) {
-        console.warn('  ! Migração ignorada:', e.message.split('\n')[0]);
+      for (let t = 1; ; t++) {
+        try { await client.query(stmt); break; }
+        catch (e) {
+          if (e.code === '55P03' && t < 6) { await soltarConexoesPresas(client); continue; }   // tabela ocupada: tenta de novo
+          console.warn('  ! Migração ignorada:', e.message.split('\n')[0]);
+          break;
+        }
       }
     }
+    await client.query('RESET lock_timeout');
     console.log('  ✓ Migrações aplicadas');
 
     await client.query(SQL_FOTOS_GATILHOS);

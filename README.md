@@ -426,6 +426,14 @@ enquanto rodam e vermelhas quando paradas.
   guardados para sempre. Consulta: `GET /api/cadenciador-central/pecas-historico?serie=` ou `?de=&ate=`.
 - Análise do dia: o bloco do ciclo na linha do tempo agora é cortado nos intervalos (café/almoço não contam no ciclo).
 
+## Subida protegida contra banco travado (v27)
+
+- Ao subir, o servidor encerra conexões que ficaram presas no meio de uma transação há mais de 30 s (por exemplo da versão
+  anterior ainda rodando durante o deploy) e nunca espera mais de 10 s por uma tabela ocupada (tenta de novo). Antes, uma
+  conexão presa fazia a preparação do banco esperar para sempre e o site ficava carregando.
+- O pool de conexões passa a encerrar sozinho qualquer transação parada por mais de 2 min.
+- Arquivos: `db/schema.js`, `db/index.js`. Nenhum dado é alterado.
+
 ## Subir no GitHub
 
 ```bash
