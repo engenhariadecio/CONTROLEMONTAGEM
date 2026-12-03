@@ -445,6 +445,19 @@ enquanto rodam e vermelhas quando paradas.
   tablet não esteja em "bipar + pesar" naquele momento (a balança dali serve as peças das outras células).
 - Arquivos: `public/analise.html`, `public/cadenciador-celula.html`.
 
+## Análise por turno e takt real por ciclo (v29)
+
+- **Análise do dia › seletor de turno**: escolha Turno 1, 2, 3 ou **Todos os turnos do dia**. Indicadores, os gráficos e as
+  tabelas passam a mostrar só aquele turno (programações, ciclos, peças, paradas e intervalos dele). O seletor marca os turnos
+  "sem programação" naquele dia; a escolha fica valendo ao navegar pelos dias (◀ ▶) e o botão **Hoje** volta ao turno atual,
+  ao vivo. "Todos os turnos" junta o dia inteiro no mesmo gráfico, do início do primeiro turno ao fim do último.
+  Consulta: `GET /api/cadenciador-central/analise?celula_id=&dia=&turno_id=<id|todos>`.
+- **Takt real por ciclo**: em produto que sai em lote (fator de ciclo 2, 3…), os bipes seguidos do mesmo lote são **um** ciclo.
+  O takt real passa a ser mostrado em **min/ciclo** e comparado com o takt do ciclo (ex.: real 15,0 min/ciclo × takt 11 min)
+  na Análise do dia, no cartão da célula, no Painel e no gráfico "Programado x real". Produto de 1 peça por ciclo continua igual.
+- Corrigido o cabeçalho da Análise do dia, que cobria a primeira linha de indicadores em telas mais estreitas.
+- Arquivos: `routes/cadenciador-central.js`, `public/analise.html`, `public/painel.html`, `public/progestao/linha-producao.html`.
+
 ## Subir no GitHub
 
 ```bash

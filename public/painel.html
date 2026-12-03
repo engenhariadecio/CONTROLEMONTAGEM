@@ -169,7 +169,9 @@ function desenhar(dados) {
       const I = c.ind, s = Cadc.situacao(c, agora), st = situacaoTxt(c, s), o = c.ordem || {};
       const base = Math.max(I.meta || 0, I.planejado, I.realizado, 1);
       const det = [c.turno ? c.turno.nome : '', o.hora_inicio || o.hora_fim ? `${o.hora_inicio ? hm(o.hora_inicio) : 'início'}–${o.hora_fim ? hm(o.hora_fim) : 'fim do turno'}` : '', o.num_op ? 'OP ' + o.num_op : ''].filter(Boolean).join(' · ');
-      const real = I.takt_real_min, tp = I.takt_peca_min || I.takt_min;
+      // produto que sai em lote (2 por ciclo…): compara o tempo real do CICLO com o takt do ciclo
+      const porCiclo = I.pecas_por_ciclo > 1 && I.takt_real_ciclo_min != null;
+      const real = porCiclo ? I.takt_real_ciclo_min : I.takt_real_min, tp = porCiclo ? I.takt_min : (I.takt_peca_min || I.takt_min);
       return `<div class="cel ${c.pausada ? 'pausada' : ''} ${I.balanca && I.saldo < 0 ? 'atrasada' : ''}">
         <div class="c-top">
           <div class="esq"><div class="nm">${esc(c.nome)}</div><div class="pr">${esc(c.produto ? c.produto.nome : '')}</div><div class="dt">${esc(det)}</div></div>
@@ -178,7 +180,7 @@ function desenhar(dados) {
         <div class="c-mid">
           <div class="bx" id="prox-${c.id}">${proximoTxt(c, s)}</div>
           <div class="bx"><div class="r">Takt planejado</div><div class="v">${fm(tp)}<small> min</small></div><div class="s">${I.pecas_por_ciclo > 1 ? 'por peça (' + fm(I.takt_min) + ' min / ' + I.pecas_por_ciclo + ' pç)' : 'por peça'}</div></div>
-          <div class="bx"><div class="r">Takt real</div><div class="v ${real == null ? '' : real > tp * 1.05 ? 'ruim' : 'bom'}">${fm(real)}<small> min</small></div><div class="s">${real == null ? 'sem peça registrada' : real > tp * 1.05 ? 'mais lento que o takt' : 'dentro do takt'}</div></div>
+          <div class="bx"><div class="r">Takt real${porCiclo ? ' do ciclo' : ''}</div><div class="v ${real == null ? '' : real > tp * 1.05 ? 'ruim' : 'bom'}">${fm(real)}<small> min${porCiclo ? '/ciclo' : ''}</small></div><div class="s">${real == null ? 'sem peça registrada' : real > tp * 1.05 ? 'mais lento que o takt' : 'dentro do takt'}</div></div>
         </div>
         <div>
           <div class="pr-linha"><span>Planejado</span><div class="tr"><i class="pl" style="width:${I.planejado / base * 100}%"></i></div><b>${I.planejado}</b></div>

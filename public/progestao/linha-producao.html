@@ -1239,7 +1239,9 @@ function ccPesTxt(c, s) {
   if (pz.nok) l1.push(`<b class="neg">${pz.nok} peso(s) incorreto(s)</b>`);
   if (pz.ultima) l1.push(`última ${pz.ultima.slice(0, 5)}`);
   const tp = I ? (I.takt_peca_min || I.takt_min) : 0;
-  const l15 = I ? [`Takt <b>${String(I.takt_min).replace('.', ',')} min</b>` + (I.pecas_por_ciclo > 1 ? ` (${I.pecas_por_ciclo} pç/ciclo = ${String(tp).replace('.', ',')} min/pç)` : '') + (I.takt_real_min != null ? ` · real <b class="${I.takt_real_min > tp * 1.05 ? 'neg' : 'pos'}">${String(I.takt_real_min).replace('.', ',')} min/pç</b>` : ''),
+  const l15 = I ? [`Takt <b>${String(I.takt_min).replace('.', ',')} min</b>` + (I.pecas_por_ciclo > 1 ? ` (${I.pecas_por_ciclo} pç por ciclo)` : '') + (I.takt_real_min != null ? (I.pecas_por_ciclo > 1 && I.takt_real_ciclo_min != null
+      ? ` · real <b class="${I.takt_real_ciclo_min > I.takt_min * 1.05 ? 'neg' : 'pos'}">${String(I.takt_real_ciclo_min).replace('.', ',')} min/ciclo</b>`
+      : ` · real <b class="${I.takt_real_min > tp * 1.05 ? 'neg' : 'pos'}">${String(I.takt_real_min).replace('.', ',')} min/pç</b>`) : ''),
     `Disponibilidade <b>${pc(I.disponibilidade)}</b> · atendimento <b>${pc(I.performance)}</b>` + (I.tempo_parado_min ? ` · parada <b>${I.tempo_parado_min} min</b>` : '')] : [];
   const l2 = [soBipe ? '🔖 Modo <b>só bipar</b>: conta pela série, sem conferir peso' : p.peso_kg ? `Peso do produto <b>${kg(p.peso_kg)} kg</b>${p.peso_tol_kg != null ? ' ± ' + kg(p.peso_tol_kg) : ''}` : '<span class="neg">produto sem peso cadastrado</span>',
     o.serie_inicial ? `recebe as séries <b>${soNum(o.serie_inicial)}</b> a <b>${soNum(o.serie_final) || '?'}</b>` : '<span class="neg">sem faixa de série: não recebe leitura</span>',
@@ -1266,7 +1268,9 @@ function cadcGraficoRender() {
   const acima = sd.filter(x => x.min > tp * 1.0001).length;
   document.getElementById('cc-gr-res').innerHTML =
     `<span class="badge blue">Takt planejado ${fm(c.takt_min)} min${I.pecas_por_ciclo > 1 ? ' · ' + I.pecas_por_ciclo + ' pç/ciclo = ' + fm(tp) + ' min/pç' : ''}</span>
-     <span class="badge ${I.takt_real_min != null && I.takt_real_min > tp * 1.05 ? 'red' : 'green'}">Takt real ${fm(I.takt_real_min)} min/pç</span>
+     ${I.pecas_por_ciclo > 1 && I.takt_real_ciclo_min != null
+        ? `<span class="badge ${I.takt_real_ciclo_min > c.takt_min * 1.05 ? 'red' : 'green'}">Takt real ${fm(I.takt_real_ciclo_min)} min/ciclo</span>`
+        : `<span class="badge ${I.takt_real_min != null && I.takt_real_min > tp * 1.05 ? 'red' : 'green'}">Takt real ${fm(I.takt_real_min)} min/pç</span>`}
      <span class="badge green">feitas ${I.realizado != null ? I.realizado : sd.length} de ${I.planejado != null ? I.planejado : '—'} programadas</span>
      <span class="badge ${I.atraso ? 'red' : 'green'}">atrasadas ${I.atraso != null ? I.atraso : '—'}</span>
      <span class="badge ${I.atraso_parada ? 'red' : 'green'}">por parada ${I.atraso_parada != null ? I.atraso_parada : '—'}</span>

@@ -10,7 +10,7 @@
 <style>
 body { margin: 0; background: var(--fundo); color: var(--t1); }
 #app { min-height: 100vh; padding: 14px 16px 30px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; }
-.topo { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.topo { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; position: static; height: auto; padding: 0; background: none; border: 0; backdrop-filter: none; }
 .topo img { height: 36px; }
 .topo h1 { font-family: var(--display); font-size: clamp(18px, 2.2vw, 26px); margin: 0; letter-spacing: -.02em; }
 .topo h1 small { display: block; font-family: var(--corpo); font-size: 11px; font-weight: 600; color: var(--t3); letter-spacing: .1em; text-transform: uppercase; }
@@ -68,6 +68,7 @@ tbody tr { cursor: pointer; } tbody tr:hover { background: var(--hover); }
       <button class="bt" onclick="mudarDia(-1)" title="Dia anterior">◀</button>
       <input type="date" id="selDia" onchange="trocar()">
       <button class="bt" onclick="mudarDia(1)" title="Dia seguinte">▶</button>
+      <select id="selTurno" onchange="trocarTurno()" title="Turno a analisar — vale para os indicadores, o gráfico e as tabelas"></select>
       <button class="bt" onclick="irHoje()">Hoje</button>
       <span class="chip" id="chip"><i></i><span>carregando…</span></span>
       <a class="bt az" href="/painel">Painel</a>
@@ -120,6 +121,7 @@ tbody tr { cursor: pointer; } tbody tr:hover { background: var(--hover); }
 /* ───────── estado ───────── */
 const $ = id => document.getElementById(id);
 let D = null, CHART = null, ABA = 'paradas', AUTO = true, timer = null, pedido = 0;
+let TURNO = '';     // '' = automático (turno da célula / o que tiver dados) · id do turno · 'todos'
 const qs = new URLSearchParams(location.search);
 const COR = { prazo: '#34D399', atrasado: '#F26D6D', nao_concluido: '#F26D6D', setup: '#F0B429', aberto: '#56B6E0', futuro: '#2C5570', fechado: '#6E8996' };
 const NOME = { prazo: 'No prazo', atrasado: 'Atrasado', nao_concluido: 'Não concluído', setup: 'Setup', aberto: 'Em andamento', futuro: 'Futuro', fechado: 'Encerrado (sem contagem)' };
@@ -148,6 +150,7 @@ async function listarCelulas() {
   const pedida = qs.get('celula') || qs.get('celula_id');
   if (pedida && j.celulas.some(c => String(c.id) === pedida)) sel.value = pedida;
   $('selDia').value = qs.get('dia') || j.hoje;
+  TURNO = qs.get('turno') || '';
   return j;
 }
 
@@ -156,13 +159,18 @@ async function carregar(manterZoom = true) {
   if (!cel) { $('chip').innerHTML = '<i></i><span>sem célula</span>'; return; }
   const meu = ++pedido;
   try {
-    const r = await fetch(`/api/cadenciador-central/analise?celula_id=${cel}&dia=${dia}`, { credentials: 'same-origin', cache: 'no-store' });
+    const r = await fetch(`/api/cadenciador-central/analise?celula_id=${cel}&dia=${dia}${TURNO ? '&turno_id=' + TURNO : ''}`, { credentials: 'same-origin', cache: 'no-store' });
     if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search); return; }
     const j = await r.json();
     if (meu !== pedido) return;
     if (!r.ok) throw new Error(j.error || r.status);
     D = j;
-    history.replaceState(null, '', `?celula=${cel}&dia=${dia}`);
+    history.replaceState(null, '', `?celula=${cel}&dia=${dia}${TURNO ? '&turno=' + TURNO : ''}`);
+    // seletor de turno: mostra o que está na tela; marca os turnos que têm programação nesse dia
+    const st = $('selTurno');
+    st.innerHTML = (j.turnos || []).map(t => `<option value="${t.id}">${esc(t.nome)} (${t.hora_inicio.slice(0, 5)}–${t.hora_fim.slice(0, 5)})${t.programacoes ? '' : ' · sem programação'}</option>`).join('')
+      + '<option value="todos">Todos os turnos do dia</option>';
+    st.value = j.turno_sel;
     const chip = $('chip');
     chip.className = 'chip ' + (j.ao_vivo ? (j.celula.pausada ? 'alerta' : 'ok') : '');
     chip.innerHTML = `<i></i><span>${j.ao_vivo ? (j.celula.pausada ? 'AO VIVO · linha parada' : 'AO VIVO · ' + j.hora.slice(0, 5)) : 'histórico · ' + dia.split('-').reverse().join('/')}</span>`;
@@ -173,8 +181,9 @@ async function carregar(manterZoom = true) {
 }
 
 function trocar() { carregar(false); }
+function trocarTurno() { TURNO = $('selTurno').value; carregar(false); }
 function mudarDia(n) { const d = new Date($('selDia').value + 'T12:00:00'); d.setDate(d.getDate() + n); $('selDia').value = d.toISOString().slice(0, 10); carregar(false); }
-function irHoje() { $('selDia').value = (D && D.hoje) || new Date().toISOString().slice(0, 10); carregar(false); }
+function irHoje() { $('selDia').value = (D && D.hoje) || new Date().toISOString().slice(0, 10); TURNO = ''; carregar(false); }
 function autoToggle() { AUTO = !AUTO; $('btAuto').className = 'bt' + (AUTO ? ' on' : ''); $('btAuto').textContent = AUTO ? '● Atualizar ao vivo' : '○ Atualização pausada'; }
 
 /* ───────── indicadores ───────── */
@@ -192,7 +201,9 @@ function desenharKpis() {
     ['Por parada', fmt(R.atraso_parada), `${R.paradas} parada(s) · ${fmt(R.tempo_parado_min)} min`, R.atraso_parada ? 'ruim' : 'bom'],
     ['Ciclos no prazo', fmt(R.ciclos_prazo), `de ${R.ciclos_prazo + R.ciclos_atrasados} avaliados`, 'bom'],
     ['Ciclos atrasados', fmt(R.ciclos_atrasados), R.ciclos_setup ? `+ ${R.ciclos_setup} de setup` : 'setup: 0', R.ciclos_atrasados ? 'ruim' : 'bom'],
-    ['Takt real', R.takt_real_min != null ? fmt(R.takt_real_min, 1) + '<small> min/pç</small>' : '—', `planejado ${fmt(R.takt_peca_min, 2)} min/pç`, R.takt_real_min != null && R.takt_peca_min && R.takt_real_min > R.takt_peca_min * 1.05 ? 'ruim' : 'bom'],
+    (R.pecas_por_ciclo > 1
+      ? ['Takt real do ciclo', R.takt_real_ciclo_min != null ? fmt(R.takt_real_ciclo_min, 1) + '<small> min/ciclo</small>' : '—', `takt ${fmt(R.takt_min, 2)} min · ${R.pecas_por_ciclo} peças por ciclo`, R.takt_real_ciclo_min != null && R.takt_min && R.takt_real_ciclo_min > R.takt_min * 1.05 ? 'ruim' : 'bom']
+      : ['Takt real', R.takt_real_min != null ? fmt(R.takt_real_min, 1) + '<small> min/pç</small>' : '—', `planejado ${fmt(R.takt_peca_min, 2)} min/pç`, R.takt_real_min != null && R.takt_peca_min && R.takt_real_min > R.takt_peca_min * 1.05 ? 'ruim' : 'bom']),
     ['Disponibilidade', pc(R.disponibilidade), R.tempo_rodando_min != null ? `${R.tempo_rodando_min} de ${R.tempo_programado_min} min rodando` : 'só ao vivo', ''],
     ['Atendimento', pc(R.performance), 'real ÷ programado', R.performance != null && R.performance < 95 ? 'aten' : ''],
     ['Pesos incorretos', fmt(R.pesos_incorretos), D.celula.modo_contagem === 'pesar' ? 'fora da tolerância' : 'sem balança', R.pesos_incorretos ? 'ruim' : '']

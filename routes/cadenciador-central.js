@@ -394,6 +394,9 @@ function analisarProducao(c, e, turno, d) {
     ciclos_fechados: feitos - antesDaContagem + arq.n, atrasados: atrasados + arq.atr, no_prazo: avalia ? Math.max(0, planejado - atrasados - arq.atr) : null,
     takt_min: e.takt_min, pecas_por_ciclo: fator, takt_peca_min: Math.round(e.takt_min / fator * 100) / 100,
     takt_real_min: boas.length && tRod > 0 ? Math.round(tRod / boas.length / 6) / 10 : null,
+    // tempo real por CICLO (lote de "fator" peças): é esse que se compara com o takt do ciclo.
+    // Produto que sai de 2 em 2: os dois bipes seguidos são UM ciclo, não dois.
+    takt_real_ciclo_min: boas.length && tRod > 0 ? Math.round(tRod / boas.length * fator / 6) / 10 : null,
     // atraso de ritmo (peças que deveriam ter saído e não saíram) x peças perdidas por parada de linha
     atraso: avalia ? Math.max(0, planejado - boas.length) : null,
     atraso_parada: Math.floor(Math.max(0, tProg - tRod) / taktSeg) * fator,
@@ -1293,6 +1296,142 @@ function offsetNoDia(t, dia, turno) {
   return diaTurno < dia ? 0 : diaTurno > dia ? dur + 1 : Math.min(o, dur);
 }
 
+/** Tudo o que a célula fez num turno de um dia (ao vivo se for o turno que está rodando agora). */
+async function analiseDoTurno(c, turno, dia, unicoTurno) {
+  const dur = duracaoTurnoSeg(turno);
+  const hojeTurno = dataDoTurno(turno);
+  // ao vivo só se for o turno que a célula está rodando agora
+  const aoVivo = dia === hojeTurno && !!c.ordem_id && c.rodada_dia === dia && c.turno_id === turno.id;
+
+  // Programações da célula no dia (pelo id ou pelo nome, como o motor faz)
+  const ordens = (await pool.query(SQL_ORDEM + ` LEFT JOIN cad_produtos pf ON pf.id = o.produto_id
+      WHERE o.data = $1::date AND (o.celula_id = $2 OR lower(o.celula_nome) = lower($3)) AND o.status <> 'cancelada'
+        AND (o.turno_id = $4 OR (o.turno_id IS NULL AND $5::boolean))
+      ORDER BY o.hora_inicio NULLS FIRST, o.id`, [dia, c.id, c.nome, turno.id, turno.id === c.turno_id])).rows;
+  const fatorDe = new Map();
+  for (const o of ordens) {
+    const f = o.produto_id ? (await pool.query('SELECT GREATEST(1, COALESCE(pecas_por_ciclo,1)) AS f FROM cad_produtos WHERE id=$1', [o.produto_id])).rows[0] : null;
+    fatorDe.set(o.id, f ? Number(f.f) : 1);
+  }
+  const ordIds = ordens.map(o => o.id);
+
+  // Peças (bipadas / pesadas) e paradas do dia
+  const [pes, par] = await Promise.all([
+    ordIds.length ? pool.query(`SELECT id, ordem_id, serie, serie_num, peso_kg::float AS peso_kg, peso_padrao::float AS peso_padrao,
+                                       tolerancia::float AS tolerancia, ok, criado_em, estacao_nome, produto_nome
+                                  FROM cadc_pesagens WHERE ordem_id = ANY($1::int[]) ORDER BY criado_em, id`, [ordIds]) : { rows: [] },
+    pool.query(`SELECT inicio, fim, motivo, usuario, duracao_seg FROM cadc_paradas
+                 WHERE celula_id = $1 AND inicio < ($2::date + $3::time + make_interval(secs => $4)) AT TIME ZONE $5
+                   AND COALESCE(fim, NOW()) > ($2::date + $3::time) AT TIME ZONE $5
+                 ORDER BY inicio`, [c.id, dia, turno.hora_inicio, dur, FUSO])
+  ]);
+
+  const intervalos = (turno.intervalos || []).map(i => ({ nome: i.nome, ini: i.hora_inicio, fim: i.hora_fim }));
+  const faixasInt = juntarFaixas(intervalos.map(i => [offsetNoTurno(i.ini, turno), offsetNoTurno(i.fim, turno)]));
+  const paradas = par.rows.map(x => {
+    const a = offsetNoDia(x.inicio, dia, turno), b = x.fim ? offsetNoDia(x.fim, dia, turno) : (aoVivo ? Math.min(dur, offsetNoTurno(horaFabrica(), turno)) : dur);
+    return { ini: hmsDe(x.inicio), fim: x.fim ? hmsDe(x.fim) : null, aberta: !x.fim, motivo: x.motivo || '', usuario: x.usuario || '',
+             min: Math.round(Math.max(0, b - a) / 6) / 10, _a: a, _b: b };
+  });
+  const fora = juntarFaixas([...faixasInt, ...paradas.map(p => [p._a, p._b])]);
+  paradas.forEach(p => { delete p._a; delete p._b; });
+
+  // Ciclos gravados deste turno: os das programações do turno; registros antigos sem programação entram pelo horário
+  const ciclosGravados = async (menosRodada) => {
+    const r = await pool.query(`SELECT rodada, numero, to_char(hora_prevista,'HH24:MI:SS') AS hora, produto_nome, concluido, observacao, atrasado, pesados, ordem_id
+                                  FROM cadc_ciclos WHERE celula_id=$1 AND data=$2::date AND ($3::int IS NULL OR rodada <> $3) ORDER BY rodada, numero`, [c.id, dia, menosRodada]);
+    return r.rows.filter(k => k.ordem_id != null ? ordIds.includes(k.ordem_id) : (unicoTurno || offsetNoTurno(k.hora, turno) <= dur))
+      .map(k => {
+        const setup = /^Setup/.test(k.observacao || '');
+        return { rodada: k.rodada, n: k.numero, hora: k.hora, produto: k.produto_nome, pecas: k.pesados, ordem_id: k.ordem_id,
+          estado: setup ? 'setup' : k.atrasado ? 'atrasado' : !k.concluido ? 'nao_concluido' : k.pesados != null ? 'prazo' : 'fechado', obs: k.observacao || '' };
+      });
+  };
+  // Ciclos: ao vivo = grade atual + contagens anteriores do turno; passado = histórico gravado
+  let ciclos = [], ind = null, live = null;
+  if (aoVivo) {
+    live = await umaCelula(c.id);
+    if (live) {
+      ind = live.ind;
+      const agora = offsetNoTurno(horaFabrica(), turno);
+      const agoraC = live.pausada && live.pausa_inicio_seg != null ? Math.min(agora, Math.max(0, live.pausa_inicio_seg - paraSegundos(turno.hora_inicio) + (live.pausa_inicio_seg < paraSegundos(turno.hora_inicio) ? 86400 : 0))) : agora;
+      ciclos.push(...(await ciclosGravados(live.rodada)));
+      live.ciclos.forEach((h, i) => {
+        const m = live.marcas[i + 1], off = offsetNoTurno(h, turno);
+        let estado;
+        if (off > agoraC) estado = (i === 0 || offsetNoTurno(live.ciclos[i - 1], turno) <= agoraC) ? 'aberto' : 'futuro';
+        else if (m && m.setup) estado = 'setup';
+        else if (m && m.at) estado = 'atrasado';
+        else if (m && !m.c) estado = 'nao_concluido';
+        else if (m && m.p != null) estado = 'prazo';
+        else estado = 'fechado';
+        ciclos.push({ rodada: live.rodada, n: i + 1, hora: h, produto: live.produto ? live.produto.nome : null, pecas: m ? m.p : null, estado, obs: m ? m.o : '' });
+      });
+    }
+  } else {
+    ciclos = await ciclosGravados(null);
+  }
+
+  // Peças com tempo de saída (tempo útil desde a anterior, sem intervalo nem parada) — por programação
+  const pecas = [];
+  const porOrdem = new Map();
+  for (const p of pes.rows) { if (!porOrdem.has(p.ordem_id)) porOrdem.set(p.ordem_id, []); porOrdem.get(p.ordem_id).push(p); }
+  for (const o of ordens) {
+    const lista = porOrdem.get(o.id) || [];
+    let ant = o.hora_inicio ? offsetNoTurno(String(o.hora_inicio).slice(0, 8), turno) : 0;
+    if (o.iniciada_em) ant = Math.max(ant, offsetNoDia(o.iniciada_em, dia, turno));
+    if (c.contagem_desde && o.id === c.ordem_id) ant = Math.max(ant, offsetNoDia(c.contagem_desde, dia, turno));
+    let n = 0;
+    for (const p of lista) {
+      const off = offsetNoDia(p.criado_em, dia, turno);
+      const boa = p.ok !== false;
+      const item = { hora: hmsDe(p.criado_em), serie: p.serie, serie_num: p.serie_num, peso_kg: p.peso_kg, peso_padrao: p.peso_padrao,
+        tol: p.tolerancia, ok: p.ok, ordem_id: o.id, produto: p.produto_nome || o.prod_nome, onde: p.estacao_nome || '', n: null, saida_min: null };
+      if (boa) { n++; item.n = n; item.saida_min = Math.round(tempoUtil(ant, off, fora) / 60 * 100) / 100; ant = Math.max(ant, off); }
+      pecas.push(item);
+    }
+  }
+
+  const ordensPub = ordens.map(o => ({
+    id: o.id, produto: o.prod_nome, cod_decio: o.cod_decio, num_op: o.num_op, status: o.status,
+    takt_min: o.takt_min, fator: fatorDe.get(o.id) || 1, setup: o.ciclos_setup || 0,
+    hora_inicio: o.hora_inicio ? String(o.hora_inicio).slice(0, 8) : null, hora_fim: o.hora_fim ? String(o.hora_fim).slice(0, 8) : null,
+    iniciada_em: o.iniciada_em ? hmsDe(o.iniciada_em) : null, encerrada_em: o.encerrada_em ? hmsDe(o.encerrada_em) : null,
+    meta: o.meta, serie_inicial: o.serie_inicial, serie_final: o.serie_final, operadores: o.operadores
+  }));
+
+  // Resumo (vale também para dias passados)
+  const boas = pecas.filter(p => p.ok !== false), ruins = pecas.filter(p => p.ok === false);
+  const avaliados = ciclos.filter(k => k.estado === 'prazo' || k.estado === 'atrasado' || k.estado === 'nao_concluido');
+  const fatorPadrao = ordensPub.length ? ordensPub[ordensPub.length - 1].fator : 1;
+  const fatorCiclo = k => { const o = k.ordem_id ? fatorDe.get(k.ordem_id) : null; return o || (ind ? ind.pecas_por_ciclo : fatorPadrao); };
+  const encerrados = ciclos.filter(k => !['setup', 'aberto', 'futuro'].includes(k.estado));
+  const planejado = ind ? ind.planejado : encerrados.reduce((s, k) => s + fatorCiclo(k), 0);
+  const tParado = paradas.reduce((s, p) => s + p.min, 0);
+  const meta = ind ? ind.meta : ordensPub.reduce((s, o) => s + (o.meta > 0 ? Math.round(o.meta) : 0), 0) || null;
+  const saidas = boas.map(p => p.saida_min).filter(v => v != null && v > 0);
+  const resumo = {
+    meta, planejado, realizado: boas.length, saldo: boas.length - planejado,
+    atraso: ind ? ind.atraso : Math.max(0, planejado - boas.length),
+    atraso_parada: ind ? ind.atraso_parada : (() => { const o = ordensPub[ordensPub.length - 1]; return o && o.takt_min ? Math.floor(tParado / o.takt_min) * o.fator : 0; })(),
+    ciclos_prazo: avaliados.filter(k => k.estado === 'prazo').length,
+    ciclos_atrasados: avaliados.filter(k => k.estado !== 'prazo').length,
+    ciclos_setup: ciclos.filter(k => k.estado === 'setup').length,
+    ciclos_total: ciclos.length,
+    paradas: paradas.length, tempo_parado_min: Math.round(tParado),
+    pesos_incorretos: ruins.length,
+    takt_min: ind ? ind.takt_min : (ordensPub.length ? ordensPub[ordensPub.length - 1].takt_min : null),
+    takt_peca_min: ind ? ind.takt_peca_min : (ordensPub.length ? Math.round(ordensPub[ordensPub.length - 1].takt_min / fatorPadrao * 100) / 100 : null),
+    takt_real_min: ind && ind.takt_real_min != null ? ind.takt_real_min : (saidas.length ? Math.round(saidas.reduce((a, b) => a + b, 0) / saidas.length * 10) / 10 : null),
+    takt_real_ciclo_min: ind && ind.takt_real_ciclo_min != null ? ind.takt_real_ciclo_min : (saidas.length ? Math.round(saidas.reduce((a, b) => a + b, 0) / saidas.length * fatorPadrao * 10) / 10 : null),
+    pecas_por_ciclo: ind ? ind.pecas_por_ciclo : fatorPadrao,
+    disponibilidade: ind ? ind.disponibilidade : null, performance: ind ? ind.performance : null,
+    tempo_programado_min: ind ? ind.tempo_programado_min : null, tempo_rodando_min: ind ? ind.tempo_rodando_min : null
+  };
+
+  return { aoVivo, hojeTurno, intervalos, ordens: ordensPub, ciclos, pecas, paradas, resumo, ind };
+}
+
 router.get('/analise', requireAuth, async (req, res) => {
   try {
     const celId = Number(req.query.celula_id);
@@ -1305,142 +1444,64 @@ router.get('/analise', requireAuth, async (req, res) => {
     const c = (await pool.query(SQL_CELULA + ' WHERE c.id=$1', [celId])).rows[0];
     if (!c) return res.status(404).json({ error: 'Célula não encontrada' });
     const turnos = await turnosCache();
-    const turno = turnos.find(t => t.id === c.turno_id) || turnos[0];
-    if (!turno) return res.status(400).json({ error: 'Célula sem turno' });
-    const hojeTurno = dataDoTurno(turno);
-    const dia = DATA_RE.test(String(req.query.dia || '')) ? req.query.dia : (c.rodada_dia || hojeTurno);
-    const dur = duracaoTurnoSeg(turno);
-    const aoVivo = dia === hojeTurno && !!c.ordem_id && c.rodada_dia === dia;
+    const turnoCel = turnos.find(t => t.id === c.turno_id) || turnos[0];
+    if (!turnoCel) return res.status(400).json({ error: 'Célula sem turno' });
+    const dia = DATA_RE.test(String(req.query.dia || '')) ? req.query.dia : (c.rodada_dia || dataDoTurno(turnoCel));
 
-    // Programações da célula no dia (pelo id ou pelo nome, como o motor faz)
-    const ordens = (await pool.query(SQL_ORDEM + ` LEFT JOIN cad_produtos pf ON pf.id = o.produto_id
-        WHERE o.data = $1::date AND (o.celula_id = $2 OR lower(o.celula_nome) = lower($3)) AND o.status <> 'cancelada'
-        ORDER BY o.hora_inicio NULLS FIRST, o.id`, [dia, c.id, c.nome])).rows;
-    const fatorDe = new Map();
-    for (const o of ordens) {
-      const f = o.produto_id ? (await pool.query('SELECT GREATEST(1, COALESCE(pecas_por_ciclo,1)) AS f FROM cad_produtos WHERE id=$1', [o.produto_id])).rows[0] : null;
-      fatorDe.set(o.id, f ? Number(f.f) : 1);
-    }
-    const ordIds = ordens.map(o => o.id);
+    // Quais turnos têm programação desta célula neste dia (para o seletor)
+    const usados = (await pool.query(
+      `SELECT COALESCE(o.turno_id, $4::int) AS turno_id, COUNT(*)::int AS n FROM cadc_ordens o
+        WHERE o.data = $1::date AND (o.celula_id = $2 OR lower(o.celula_nome) = lower($3)) AND o.status <> 'cancelada' GROUP BY 1`, [dia, c.id, c.nome, turnoCel.id])).rows;
+    const nDe = id => (usados.find(u => u.turno_id === id) || { n: 0 }).n;
+    const listaTurnos = turnos.map(t => ({ id: t.id, nome: t.nome, hora_inicio: t.hora_inicio, hora_fim: t.hora_fim, programacoes: nDe(t.id), atual: t.id === c.turno_id }));
 
-    // Peças (bipadas / pesadas) e paradas do dia
-    const [pes, par] = await Promise.all([
-      ordIds.length ? pool.query(`SELECT id, ordem_id, serie, serie_num, peso_kg::float AS peso_kg, peso_padrao::float AS peso_padrao,
-                                         tolerancia::float AS tolerancia, ok, criado_em, estacao_nome, produto_nome
-                                    FROM cadc_pesagens WHERE ordem_id = ANY($1::int[]) ORDER BY criado_em, id`, [ordIds]) : { rows: [] },
-      pool.query(`SELECT inicio, fim, motivo, usuario, duracao_seg FROM cadc_paradas
-                   WHERE celula_id = $1 AND inicio < ($2::date + $3::time + make_interval(secs => $4)) AT TIME ZONE $5
-                     AND COALESCE(fim, NOW()) > ($2::date + $3::time) AT TIME ZONE $5
-                   ORDER BY inicio`, [c.id, dia, turno.hora_inicio, dur, FUSO])
-    ]);
-
-    const intervalos = (turno.intervalos || []).map(i => ({ nome: i.nome, ini: i.hora_inicio, fim: i.hora_fim }));
-    const faixasInt = juntarFaixas(intervalos.map(i => [offsetNoTurno(i.ini, turno), offsetNoTurno(i.fim, turno)]));
-    const paradas = par.rows.map(x => {
-      const a = offsetNoDia(x.inicio, dia, turno), b = x.fim ? offsetNoDia(x.fim, dia, turno) : (aoVivo ? Math.min(dur, offsetNoTurno(horaFabrica(), turno)) : dur);
-      return { ini: hmsDe(x.inicio), fim: x.fim ? hmsDe(x.fim) : null, aberta: !x.fim, motivo: x.motivo || '', usuario: x.usuario || '',
-               min: Math.round(Math.max(0, b - a) / 6) / 10, _a: a, _b: b };
-    });
-    const fora = juntarFaixas([...faixasInt, ...paradas.map(p => [p._a, p._b])]);
-    paradas.forEach(p => { delete p._a; delete p._b; });
-
-    // Ciclos: ao vivo = grade atual + contagens anteriores do dia; passado = histórico arquivado
-    let ciclos = [], ind = null, live = null;
-    if (aoVivo) {
-      live = await umaCelula(c.id);
-      if (live) {
-        ind = live.ind;
-        const agora = offsetNoTurno(horaFabrica(), turno);
-        const agoraC = live.pausada && live.pausa_inicio_seg != null ? Math.min(agora, Math.max(0, live.pausa_inicio_seg - paraSegundos(turno.hora_inicio) + (live.pausa_inicio_seg < paraSegundos(turno.hora_inicio) ? 86400 : 0))) : agora;
-        for (const a of live.anteriores) {
-          const setup = /^Setup/.test(a.observacao || '');
-          ciclos.push({ rodada: a.rodada, n: a.numero, hora: a.hora, produto: a.produto, pecas: a.pesados,
-            estado: setup ? 'setup' : a.atrasado ? 'atrasado' : !a.concluido ? 'nao_concluido' : a.pesados != null ? 'prazo' : 'fechado', obs: a.observacao || '' });
-        }
-        live.ciclos.forEach((h, i) => {
-          const m = live.marcas[i + 1], off = offsetNoTurno(h, turno);
-          let estado;
-          if (off > agoraC) estado = (i === 0 || offsetNoTurno(live.ciclos[i - 1], turno) <= agoraC) ? 'aberto' : 'futuro';
-          else if (m && m.setup) estado = 'setup';
-          else if (m && m.at) estado = 'atrasado';
-          else if (m && !m.c) estado = 'nao_concluido';
-          else if (m && m.p != null) estado = 'prazo';
-          else estado = 'fechado';
-          ciclos.push({ rodada: live.rodada, n: i + 1, hora: h, produto: live.produto ? live.produto.nome : null, pecas: m ? m.p : null, estado, obs: m ? m.o : '' });
-        });
-      }
-    } else {
-      const r = await pool.query(`SELECT rodada, numero, to_char(hora_prevista,'HH24:MI:SS') AS hora, produto_nome, concluido, observacao, atrasado, pesados, ordem_id
-                                    FROM cadc_ciclos WHERE celula_id=$1 AND data=$2::date ORDER BY rodada, numero`, [c.id, dia]);
-      ciclos = r.rows.map(k => {
-        const setup = /^Setup/.test(k.observacao || '');
-        return { rodada: k.rodada, n: k.numero, hora: k.hora, produto: k.produto_nome, pecas: k.pesados, ordem_id: k.ordem_id,
-          estado: setup ? 'setup' : k.atrasado ? 'atrasado' : !k.concluido ? 'nao_concluido' : k.pesados != null ? 'prazo' : 'fechado', obs: k.observacao || '' };
-      });
-    }
-
-    // Peças com tempo de saída (tempo útil desde a anterior, sem intervalo nem parada) — por programação
-    const pecas = [];
-    const porOrdem = new Map();
-    for (const p of pes.rows) { if (!porOrdem.has(p.ordem_id)) porOrdem.set(p.ordem_id, []); porOrdem.get(p.ordem_id).push(p); }
-    for (const o of ordens) {
-      const lista = porOrdem.get(o.id) || [];
-      let ant = o.hora_inicio ? offsetNoTurno(String(o.hora_inicio).slice(0, 8), turno) : 0;
-      if (o.iniciada_em) ant = Math.max(ant, offsetNoDia(o.iniciada_em, dia, turno));
-      if (c.contagem_desde && o.id === c.ordem_id) ant = Math.max(ant, offsetNoDia(c.contagem_desde, dia, turno));
-      let n = 0;
-      for (const p of lista) {
-        const off = offsetNoDia(p.criado_em, dia, turno);
-        const boa = p.ok !== false;
-        const item = { hora: hmsDe(p.criado_em), serie: p.serie, serie_num: p.serie_num, peso_kg: p.peso_kg, peso_padrao: p.peso_padrao,
-          tol: p.tolerancia, ok: p.ok, ordem_id: o.id, produto: p.produto_nome || o.prod_nome, onde: p.estacao_nome || '', n: null, saida_min: null };
-        if (boa) { n++; item.n = n; item.saida_min = Math.round(tempoUtil(ant, off, fora) / 60 * 100) / 100; ant = Math.max(ant, off); }
-        pecas.push(item);
-      }
-    }
-
-    const ordensPub = ordens.map(o => ({
-      id: o.id, produto: o.prod_nome, cod_decio: o.cod_decio, num_op: o.num_op, status: o.status,
-      takt_min: o.takt_min, fator: fatorDe.get(o.id) || 1, setup: o.ciclos_setup || 0,
-      hora_inicio: o.hora_inicio ? String(o.hora_inicio).slice(0, 8) : null, hora_fim: o.hora_fim ? String(o.hora_fim).slice(0, 8) : null,
-      iniciada_em: o.iniciada_em ? hmsDe(o.iniciada_em) : null, encerrada_em: o.encerrada_em ? hmsDe(o.encerrada_em) : null,
-      meta: o.meta, serie_inicial: o.serie_inicial, serie_final: o.serie_final, operadores: o.operadores
-    }));
-
-    // Resumo (vale também para dias passados)
-    const boas = pecas.filter(p => p.ok !== false), ruins = pecas.filter(p => p.ok === false);
-    const avaliados = ciclos.filter(k => k.estado === 'prazo' || k.estado === 'atrasado' || k.estado === 'nao_concluido');
-    const fatorPadrao = ordensPub.length ? ordensPub[ordensPub.length - 1].fator : 1;
-    const fatorCiclo = k => { const o = k.ordem_id ? fatorDe.get(k.ordem_id) : null; return o || (ind ? ind.pecas_por_ciclo : fatorPadrao); };
-    const encerrados = ciclos.filter(k => !['setup', 'aberto', 'futuro'].includes(k.estado));
-    const planejado = ind ? ind.planejado : encerrados.reduce((s, k) => s + fatorCiclo(k), 0);
-    const tParado = paradas.reduce((s, p) => s + p.min, 0);
-    const meta = ind ? ind.meta : ordensPub.reduce((s, o) => s + (o.meta > 0 ? Math.round(o.meta) : 0), 0) || null;
-    const saidas = boas.map(p => p.saida_min).filter(v => v != null && v > 0);
-    const resumo = {
-      meta, planejado, realizado: boas.length, saldo: boas.length - planejado,
-      atraso: ind ? ind.atraso : Math.max(0, planejado - boas.length),
-      atraso_parada: ind ? ind.atraso_parada : (() => { const o = ordensPub[ordensPub.length - 1]; return o && o.takt_min ? Math.floor(tParado / o.takt_min) * o.fator : 0; })(),
-      ciclos_prazo: avaliados.filter(k => k.estado === 'prazo').length,
-      ciclos_atrasados: avaliados.filter(k => k.estado !== 'prazo').length,
-      ciclos_setup: ciclos.filter(k => k.estado === 'setup').length,
-      ciclos_total: ciclos.length,
-      paradas: paradas.length, tempo_parado_min: Math.round(tParado),
-      pesos_incorretos: ruins.length,
-      takt_min: ind ? ind.takt_min : (ordensPub.length ? ordensPub[ordensPub.length - 1].takt_min : null),
-      takt_peca_min: ind ? ind.takt_peca_min : (ordensPub.length ? Math.round(ordensPub[ordensPub.length - 1].takt_min / fatorPadrao * 100) / 100 : null),
-      takt_real_min: ind && ind.takt_real_min != null ? ind.takt_real_min : (saidas.length ? Math.round(saidas.reduce((a, b) => a + b, 0) / saidas.length * 10) / 10 : null),
-      disponibilidade: ind ? ind.disponibilidade : null, performance: ind ? ind.performance : null,
-      tempo_programado_min: ind ? ind.tempo_programado_min : null, tempo_rodando_min: ind ? ind.tempo_rodando_min : null
-    };
-
-    res.json({
-      ...relogio(), hoje: hojeTurno, dia, ao_vivo: aoVivo,
+    // Turno pedido: um turno, "todos", ou automático (o da célula se tiver dados; senão o primeiro que tiver)
+    const pedido = String(req.query.turno_id || '').toLowerCase();
+    const todos = pedido === 'todos';
+    let turno = !todos && pedido ? turnos.find(t => String(t.id) === pedido) : null;
+    if (!turno && !todos) turno = (nDe(turnoCel.id) || !usados.length) ? turnoCel : (turnos.find(t => nDe(t.id)) || turnoCel);
+    const base = { ...relogio(), dia, turnos: listaTurnos,
       celula: { id: c.id, nome: c.nome, usa_balanca: !!c.usa_balanca, modo_contagem: c.usa_balanca ? (c.modo_contagem === 'bipar' ? 'bipar' : 'pesar') : 'takt',
-                pausada: !!c.pausada, pausa_motivo: c.pausa_motivo || '' },
-      turno: { id: turno.id, nome: turno.nome, hora_inicio: turno.hora_inicio, hora_fim: turno.hora_fim, intervalos },
-      ordens: ordensPub, ciclos, pecas, paradas, resumo, ind
-    });
+                pausada: !!c.pausada, pausa_motivo: c.pausa_motivo || '' } };
+
+    if (!todos) {
+      const a = await analiseDoTurno(c, turno, dia, usados.length <= 1 && (!usados.length || usados[0].turno_id === turno.id));
+      return res.json({ ...base, hoje: a.hojeTurno, ao_vivo: a.aoVivo, turno_sel: String(turno.id),
+        turno: { id: turno.id, nome: turno.nome, hora_inicio: turno.hora_inicio, hora_fim: turno.hora_fim, intervalos: a.intervalos },
+        ordens: a.ordens, ciclos: a.ciclos, pecas: a.pecas, paradas: a.paradas, resumo: a.resumo, ind: a.ind });
+    }
+
+    // Todos os turnos do dia juntos, na ordem do relógio (a partir do início do primeiro turno)
+    const ordemT = [...turnos].sort((x, y) => paraSegundos(x.hora_inicio) - paraSegundos(y.hora_inicio));
+    const comDados = ordemT.filter(t => nDe(t.id));
+    const partes = [];
+    for (const t of (comDados.length ? comDados : [turnoCel])) partes.push({ t, a: await analiseDoTurno(c, t, dia, false) });
+    const prim = partes[0].t, s0 = paraSegundos(prim.hora_inicio);
+    let fimMax = 0;
+    for (const { t } of partes) fimMax = Math.max(fimMax, ((paraSegundos(t.hora_inicio) - s0 + 86400) % 86400) + duracaoTurnoSeg(t));
+    const fimSeg = (s0 + Math.min(fimMax, 86400)) % 86400;
+    const hh = x => [Math.floor(x / 3600), Math.floor(x % 3600 / 60), x % 60].map(v => String(v).padStart(2, '0')).join(':');
+    const junta = k => partes.flatMap(({ t, a }) => a[k].map(x => ({ ...x, turno: t.nome })));
+    const ordensT = junta('ordens'), ciclosT = junta('ciclos'), pecasT = junta('pecas'), paradasT = junta('paradas');
+    const vistos = new Set();
+    const paradasU = paradasT.filter(x => { const k = x.ini + '|' + (x.fim || ''); if (vistos.has(k)) return false; vistos.add(k); return true; });   // turnos que se sobrepõem
+    const intervalosT = partes.flatMap(({ a }) => a.intervalos).filter((x, i, arr) => arr.findIndex(y => y.ini === x.ini && y.fim === x.fim) === i);
+    const soma = k => partes.reduce((s, { a }) => s + (Number(a.resumo[k]) || 0), 0);
+    const ult = partes[partes.length - 1].a.resumo;
+    const saidasT = pecasT.filter(x => x.ok !== false && x.saida_min > 0).map(x => x.saida_min);
+    const resumo = {
+      meta: soma('meta') || null, planejado: soma('planejado'), realizado: soma('realizado'), saldo: soma('saldo'), atraso: soma('atraso'), atraso_parada: soma('atraso_parada'),
+      ciclos_prazo: soma('ciclos_prazo'), ciclos_atrasados: soma('ciclos_atrasados'), ciclos_setup: soma('ciclos_setup'), ciclos_total: soma('ciclos_total'),
+      paradas: paradasU.length, tempo_parado_min: Math.round(paradasU.reduce((s, x) => s + x.min, 0)), pesos_incorretos: soma('pesos_incorretos'),
+      takt_min: ult.takt_min, takt_peca_min: ult.takt_peca_min,
+      takt_real_min: saidasT.length ? Math.round(saidasT.reduce((x, y) => x + y, 0) / saidasT.length * 10) / 10 : null,
+      takt_real_ciclo_min: ult.takt_real_ciclo_min, pecas_por_ciclo: ult.pecas_por_ciclo,
+      disponibilidade: null, performance: soma('planejado') ? Math.round(soma('realizado') / soma('planejado') * 1000) / 10 : null,
+      tempo_programado_min: null, tempo_rodando_min: null
+    };
+    res.json({ ...base, hoje: partes[partes.length - 1].a.hojeTurno, ao_vivo: partes.some(x => x.a.aoVivo), turno_sel: 'todos',
+      turno: { id: null, nome: 'Todos os turnos', hora_inicio: prim.hora_inicio, hora_fim: hh(fimSeg), intervalos: intervalosT },
+      ordens: ordensT, ciclos: ciclosT, pecas: pecasT, paradas: paradasU, resumo, ind: null });
   } catch (e) { console.error('cadc analise', e); res.status(500).json({ error: e.message }); }
 });
 
