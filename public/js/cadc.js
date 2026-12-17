@@ -107,6 +107,16 @@ const Cadc = {
   },
 
   /**
+   * Linha em pausa: o relógio do ciclo fica PARADO no ponto em que a pausa começou e só volta a andar
+   * quando alguém aperta "Retomar linha". Devolve a situação congelada (mesmo formato de situacao()).
+   */
+  congelado(cel) {
+    if (!cel || !cel.pausada || cel.pausa_inicio_seg == null) return null;
+    const s = Cadc.situacao(cel, Cadc.hms(Math.floor(cel.pausa_inicio_seg)));
+    return s && s.proximo ? s : null;
+  },
+
+  /**
    * Onde a célula está agora.
    * fase: 'sem-config' | 'fora' | 'intervalo' | 'rodando' | 'encerrado'
    */
@@ -251,7 +261,7 @@ const Cadc = {
     for (const p of (c.paradas || [])) {
       const a = off(p.ini), b = p.fim ? off(p.fim) : agora;
       if (b <= a) continue;
-      g += `<rect x="${X(a)}" y="${mT}" width="${Math.max(2, X(b) - X(a))}" height="${ih}" fill="${cor.parada}"><title>Linha parada ${hhmm(a)}–${p.fim ? hhmm(b) : 'agora'} (${fm((b - a) / 60)} min): ${e(p.motivo)}</title></rect>`;
+      g += `<rect x="${X(a)}" y="${mT}" width="${Math.max(2, X(b) - X(a))}" height="${ih}" fill="${cor.parada}"><title>Pausa de linha ${hhmm(a)}–${p.fim ? hhmm(b) : 'agora'} (${fm((b - a) / 60)} min): ${e(p.motivo)}</title></rect>`;
     }
     // grade
     const passoX = [900, 1800, 3600, 7200, 14400].find(p => (x1 - x0) / p <= 10) || 14400;
@@ -286,7 +296,7 @@ const Cadc = {
     g += `<g font-size="11" fill="${cor.txt}">
             <line x1="${mE + 4}" y1="${mT - 14}" x2="${mE + 26}" y2="${mT - 14}" stroke="${cor.prog}" stroke-width="2.5" stroke-dasharray="8 5"/><text x="${mE + 30}" y="${mT - 10}">programado (takt${fator > 1 ? ' · ' + fator + ' pç/ciclo' : ''}) · meta ${metaTotal}</text>
             <line x1="${mE + 230}" y1="${mT - 14}" x2="${mE + 252}" y2="${mT - 14}" stroke="${cor.real}" stroke-width="3"/><text x="${mE + 256}" y="${mT - 10}">real (bipagem) · ${feitas}</text>
-            <rect x="${mE + 380}" y="${mT - 21}" width="14" height="12" fill="${cor.parada}"/><text x="${mE + 398}" y="${mT - 10}">linha parada</text>
+            <rect x="${mE + 380}" y="${mT - 21}" width="14" height="12" fill="${cor.parada}"/><text x="${mE + 398}" y="${mT - 10}">pausa de linha</text>
             <rect x="${mE + 480}" y="${mT - 21}" width="14" height="12" fill="${cor.intervalo}"/><text x="${mE + 498}" y="${mT - 10}">intervalo</text>
             ${setup ? `<rect x="${mE + 560}" y="${mT - 21}" width="14" height="12" fill="${cor.setup}"/><text x="${mE + 578}" y="${mT - 10}">setup</text>` : ''}
           </g>

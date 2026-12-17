@@ -131,7 +131,7 @@ Forma adicional do cadenciador. O **Cadenciador comum** (`/cadenciador`) continu
 
 - **No PC do administrador:** ProGestão › Linha de Produção › aba **🎛️ Cadenciador central**
   (só aparece para o perfil admin). Ali se cria a célula (nome, produto, turno, takt) e se controla tudo:
-  trocar produto/turno/takt, pausa laboral (com ou sem tempo para voltar sozinha), retomar,
+  trocar produto/turno/takt, pausa de linha (botão) e retomar linha (botão),
   digitar um texto para o tablet **falar em voz alta** (uma célula, um tablet ou todas),
   mensagem fixa na tela, ligar/desligar os avisos de ciclo, mover ou liberar tablets.
 - **Programação (substitui a antiga aba "Programação do dia"):** cada célula roda uma programação =
@@ -457,6 +457,18 @@ enquanto rodam e vermelhas quando paradas.
   na Análise do dia, no cartão da célula, no Painel e no gráfico "Programado x real". Produto de 1 peça por ciclo continua igual.
 - Corrigido o cabeçalho da Análise do dia, que cobria a primeira linha de indicadores em telas mais estreitas.
 - Arquivos: `routes/cadenciador-central.js`, `public/analise.html`, `public/painel.html`, `public/progestao/linha-producao.html`.
+
+## Pausa de linha (v30)
+
+- A "pausa laboral" com duração (que voltava sozinha) saiu. Agora existe só a **⏸ Pausa de linha**: um botão para pausar e
+  o botão **▶ Retomar linha** para continuar — no cartão da célula (PC) e no tablet. Nada volta sozinho.
+- Durante a pausa o **tempo do ciclo fica parado onde estava** (tablet, PC e Painel mostram o tempo congelado e, embaixo,
+  há quanto tempo a linha está em pausa). Ao retomar, o ciclo continua do mesmo ponto e os ciclos seguintes são empurrados.
+- Gráficos (Análise do dia e Programado x real): a pausa aparece como faixa vermelha **"Pausa de linha"** (com o motivo),
+  separada dos intervalos do turno (cinza). O bloco do ciclo na linha do tempo é interrompido na pausa e continua depois;
+  o tempo pausado não entra no tempo de saída nem conta como atraso.
+- Arquivos: `routes/cadenciador-central.js`, `public/js/cadc.js`, `public/cadenciador-celula.html`, `public/painel.html`,
+  `public/analise.html`, `public/progestao/linha-producao.html`. Banco: nada muda.
 
 ## Subir no GitHub
 

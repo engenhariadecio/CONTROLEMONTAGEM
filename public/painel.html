@@ -94,7 +94,7 @@ body { margin: 0; background: var(--fundo); color: var(--t1); }
   </div>
 </div>
 
-<script src="/js/cadc.js?v=10"></script>
+<script src="/js/cadc.js?v=11"></script>
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -120,7 +120,7 @@ async function buscar() {
 }
 
 function situacaoTxt(c, s) {
-  if (c.pausada) return ['pausa', '⏸ Pausada'];
+  if (c.pausada) return ['pausa', '⏸ Pausa de linha'];
   if (s.fase === 'intervalo') return ['intervalo', '☕ ' + (s.intervalo || 'Intervalo')];
   if (s.fase === 'rodando') return ['', '▶ Rodando'];
   if (s.fase === 'fora') return ['fim', 'Fora do turno'];
@@ -214,7 +214,10 @@ function desenhar(dados) {
 function proximoTxt(c, s) {
   if (c.pausada) {
     const pz = Cadc.pausa(c);
-    return `<div class="r">Linha pausada</div><div class="v aten">${Cadc.curto(pz.restante != null ? pz.restante : pz.decorrido)}</div><div class="s">${esc(c.pausa_motivo || 'pausa')}${pz.restante != null ? ' · volta em' : ''}</div>`;
+    const cg = Cadc.congelado(c);
+    const mot = c.pausa_motivo && c.pausa_motivo !== 'Pausa de linha' ? esc(c.pausa_motivo) + ' · ' : '';
+    return cg ? `<div class="r">⏸ Pausa de linha · ciclo parado</div><div class="v aten">${Cadc.curto(cg.proximo.restante)}</div><div class="s">${mot}em pausa há ${Cadc.curto(pz.decorrido)}</div>`
+              : `<div class="r">⏸ Pausa de linha</div><div class="v aten">${Cadc.curto(pz.decorrido)}</div><div class="s">${mot}em pausa há</div>`;
   }
   if (!s.proximo || s.fase === 'encerrado' || s.fase === 'fora') return `<div class="r">Ciclo</div><div class="v">FIM</div><div class="s">${s.total} ciclos</div>`;
   const stp = s.setup || 0;

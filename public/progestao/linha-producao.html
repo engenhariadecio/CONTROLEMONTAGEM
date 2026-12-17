@@ -682,20 +682,18 @@ body.adm #tab-central{display:inline-block}
 <!-- Cadenciador central: pausar -->
 <div class="cc-modal" id="cc-m-pausa">
   <div class="cx">
-    <h3>⏸ Pausar <span id="cc-p-nome"></span></h3>
+    <h3>⏸ Pausa de linha — <span id="cc-p-nome"></span></h3>
     <div class="form-group"><label>Motivo</label>
       <select id="cc-p-motivo" onchange="document.getElementById('cc-p-outro-g').style.display=this.value==='__outro'?'flex':'none'">
-        <option>Ginástica laboral</option><option>Reunião</option><option>Falta de material</option>
+        <option>Pausa de linha</option><option>Reunião</option><option>Falta de material</option><option>Falta de peça</option><option>Falta de operador</option>
         <option>Manutenção</option><option>Troca de produto</option><option>Limpeza</option>
         <option value="__outro">Outro…</option>
       </select></div>
     <div class="form-group" id="cc-p-outro-g" style="display:none"><label>Qual motivo?</label><input id="cc-p-outro" maxlength="120"></div>
-    <div class="form-group"><label>Duração em minutos — vazio = até eu mandar retomar</label>
-      <input id="cc-p-min" type="number" min="1" max="600" step="1" placeholder="até retomar"></div>
-    <div style="font-size:12px;color:var(--text2)">Com duração, a linha <b>volta sozinha</b> no fim do tempo e o tablet avisa. O tempo parado empurra os ciclos seguintes.</div>
+    <div style="font-size:12px;color:var(--text2)">O tempo do ciclo <b>para onde está</b> e só volta a contar quando alguém apertar <b>▶ Retomar linha</b> (aqui ou no tablet). O tempo pausado não conta como atraso e empurra os ciclos seguintes.</div>
     <div class="rod">
       <button class="btn-sm btn-ghost" onclick="cadcFechaModal('cc-m-pausa')">Cancelar</button>
-      <button class="btn-sm btn-red" onclick="cadcPausarOk()">⏸ Pausar agora</button>
+      <button class="btn-sm btn-red" onclick="cadcPausarOk()">⏸ Pausar a linha agora</button>
     </div>
   </div>
 </div>
@@ -978,7 +976,7 @@ function exportarCSV() {
   await carregarHistorico();
 })();
 </script>
-<script src="/js/cadc.js?v=10"></script>
+<script src="/js/cadc.js?v=11"></script>
 <script>
 /* ═══════════ Cadenciador central — painel do administrador ═══════════ */
 const CC = '/cadenciador-central';
@@ -1143,8 +1141,7 @@ function cadcDesenharCelulas() {
         <button class="btn-sm btn-blue" onclick="cadcCiclos(${c.id})" title="Ver e editar todos os ciclos: concluído / não concluído e o motivo">📋 Ciclos e motivos</button>
         ${c.pausada
           ? `<button class="btn-sm btn-accent" onclick="cadcRetomar(${c.id})">▶ Retomar linha</button>`
-          : `<button class="btn-sm btn-red" onclick="cadcPausar(${c.id}, true)">🤸 Pausa laboral</button>
-             <button class="btn-sm btn-ghost" onclick="cadcPausar(${c.id}, false)">⏸ Pausar…</button>`}
+          : `<button class="btn-sm btn-red" onclick="cadcPausar(${c.id})" title="Para o tempo do ciclo onde está; ele só volta a contar em ▶ Retomar linha">⏸ Pausa de linha</button>`}
         <button class="btn-sm btn-ghost" onclick="cadcMudar(${c.id},{voz_ativa:${!c.voz_ativa}},'${c.voz_ativa ? 'Avisos automáticos desligados' : 'Avisos automáticos ligados'}')"
                 title="“Ciclo finalizado”, intervalos e fim de turno">${c.voz_ativa ? '🔔 Avisos de ciclo: ligados' : '🔕 Avisos de ciclo: desligados'}</button>
         <button class="btn-sm btn-ghost" onclick="cadcReiniciar(${c.id})" title="Zera o tempo parado e recomeça a contagem de ciclos">↺ Reiniciar contagem</button>
@@ -1177,11 +1174,12 @@ function cadcVivo() {
 
       if (c.pausada) {
         const pz = Cadc.pausa(c);
-        badge = ['red', 'Pausada'];
-        if (pz.restante != null) {
-          rot = (c.pausa_motivo || 'Pausada') + ' · volta em'; val = Cadc.curto(pz.restante);
-          pct = pz.total > 0 ? (1 - pz.restante / pz.total) * 100 : 0;
-        } else { rot = (c.pausa_motivo || 'Pausada') + ' · parada há'; val = Cadc.curto(pz.decorrido); pct = 100; }
+        badge = ['red', 'Pausa de linha'];
+        // o tempo do ciclo fica parado onde estava; ao lado, há quanto tempo a linha está em pausa
+        const cg = Cadc.congelado(c);
+        const mot = c.pausa_motivo && c.pausa_motivo !== 'Pausa de linha' ? c.pausa_motivo + ' · ' : '';
+        if (cg) { rot = `⏸ ${mot}ciclo parado · em pausa há ${Cadc.curto(pz.decorrido)}`; val = Cadc.curto(cg.proximo.restante); pct = (1 - cg.proximo.restante / cg.proximo.janela) * 100; }
+        else { rot = `⏸ ${mot}em pausa há`; val = Cadc.curto(pz.decorrido); pct = 100; }
       } else if (s.fase === 'sem-config') { badge = ['yellow', 'Falta configurar']; rot = 'Defina produto e turno'; }
       else if (s.fase === 'fora' || s.fase === 'encerrado') { badge = ['blue', 'Turno encerrado']; rot = 'Turno encerrado'; val = 'FIM'; pct = 100; }
       else {
@@ -1206,7 +1204,7 @@ function cadcVivo() {
       document.getElementById('cc-fe-' + c.id).textContent = conta ? I.realizado : '—';
       const okEl = document.getElementById('cc-ok-' + c.id);
       let sit = '', txt = 'parado ' + Cadc.curto(c.tempo_parado_seg);
-      if (c.pausada) { sit = 'parada'; txt = '⏸ linha parada'; }
+      if (c.pausada) { sit = 'parada'; txt = '⏸ pausa de linha'; }
       else if (s.emSetup) { sit = 'ok'; txt = `🔧 setup · ciclo ${s.ciclo} de ${s.setup} (não conta)`; }
       else if (s.fase === 'rodando' || s.fase === 'intervalo') {
         if (!conta) sit = 'ok';
@@ -1853,23 +1851,19 @@ function cadcFalarTablet(id) {
   const t = cadcTab(id); const txt = prompt(`O que o tablet "${t.nome}" deve falar?`);
   if (txt && txt.trim()) cadcAcao(() => api(CC + '/voz', { method: 'POST', body: { tablet_id: id, texto: txt.trim() } }), '🔊 Enviado para ' + t.nome);
 }
-function cadcPausar(id, laboral) {
+function cadcPausar(id) {
   ccPausaId = id;
   document.getElementById('cc-p-nome').textContent = cadcCel(id).nome;
-  document.getElementById('cc-p-motivo').value = laboral ? 'Ginástica laboral' : 'Reunião';
+  document.getElementById('cc-p-motivo').value = 'Pausa de linha';
   document.getElementById('cc-p-outro-g').style.display = 'none';
   document.getElementById('cc-p-outro').value = '';
-  let min = ''; try { min = localStorage.getItem('cadc_laboral_min') || '10'; } catch (e) { min = '10'; }
-  document.getElementById('cc-p-min').value = laboral ? min : '';
   document.getElementById('cc-m-pausa').classList.add('show');
 }
 async function cadcPausarOk() {
   let motivo = document.getElementById('cc-p-motivo').value;
   if (motivo === '__outro') motivo = document.getElementById('cc-p-outro').value.trim();
   if (!motivo) return toast('Informe o motivo', 'warn');
-  const min = document.getElementById('cc-p-min').value;
-  if (motivo === 'Ginástica laboral' && min) { try { localStorage.setItem('cadc_laboral_min', min); } catch (e) {} }
-  if (await cadcAcao(() => api(CC + '/celulas/' + ccPausaId + '/pausar', { method: 'POST', body: { motivo, duracao_min: min } }), '⏸ Linha pausada — tablet avisado')) cadcFechaModal('cc-m-pausa');
+  if (await cadcAcao(() => api(CC + '/celulas/' + ccPausaId + '/pausar', { method: 'POST', body: { motivo } }), '⏸ Pausa de linha — ciclo parado, tablet avisado')) cadcFechaModal('cc-m-pausa');
 }
 function cadcRetomar(id) { cadcAcao(() => api(CC + '/celulas/' + id + '/retomar', { method: 'POST', body: {} }), '▶ Linha retomada'); }
 function cadcReiniciar(id) {

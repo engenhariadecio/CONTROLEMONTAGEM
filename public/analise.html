@@ -92,7 +92,7 @@ tbody tr { cursor: pointer; } tbody tr:hover { background: var(--hover); }
     <div class="leg">
       <span><i style="background:#56B6E0"></i>Programado (cadência)</span>
       <span><i style="background:#34D399"></i>Real (peças bipadas/pesadas)</span>
-      <span><i style="background:rgba(242,109,109,.35)"></i>Linha parada</span>
+      <span><i style="background:rgba(242,109,109,.35)"></i>Pausa de linha (ciclo parado)</span>
       <span><i style="background:rgba(160,180,190,.3)"></i>Intervalo</span>
       <span><i style="background:rgba(240,180,41,.35)"></i>Setup</span>
       <span><i style="background:#34D399;border-radius:50%"></i>Ciclo no prazo</span>
@@ -106,7 +106,7 @@ tbody tr { cursor: pointer; } tbody tr:hover { background: var(--hover); }
 
   <div class="card">
     <div class="abas">
-      <button class="bt on" data-aba="paradas" onclick="aba('paradas')">⏸ Paradas <span id="nPar"></span></button>
+      <button class="bt on" data-aba="paradas" onclick="aba('paradas')">⏸ Pausas de linha <span id="nPar"></span></button>
       <button class="bt" data-aba="ciclos" onclick="aba('ciclos')">⏱ Ciclos <span id="nCic"></span></button>
       <button class="bt" data-aba="pecas" onclick="aba('pecas')">🔖 Peças <span id="nPec"></span></button>
       <button class="bt" data-aba="ordens" onclick="aba('ordens')">📋 Programações <span id="nOrd"></span></button>
@@ -173,7 +173,7 @@ async function carregar(manterZoom = true) {
     st.value = j.turno_sel;
     const chip = $('chip');
     chip.className = 'chip ' + (j.ao_vivo ? (j.celula.pausada ? 'alerta' : 'ok') : '');
-    chip.innerHTML = `<i></i><span>${j.ao_vivo ? (j.celula.pausada ? 'AO VIVO · linha parada' : 'AO VIVO · ' + j.hora.slice(0, 5)) : 'histórico · ' + dia.split('-').reverse().join('/')}</span>`;
+    chip.innerHTML = `<i></i><span>${j.ao_vivo ? (j.celula.pausada ? 'AO VIVO · pausa de linha' : 'AO VIVO · ' + j.hora.slice(0, 5)) : 'histórico · ' + dia.split('-').reverse().join('/')}</span>`;
     desenharKpis(); desenharGrafico(manterZoom); desenharTabela();
   } catch (e) {
     $('chip').className = 'chip erro'; $('chip').innerHTML = '<i></i><span>' + esc(e.message) + '</span>';
@@ -226,7 +226,7 @@ function desenharGrafico(manterZoom) {
   const ate = D.ao_vivo ? Math.min(agora, T1) : T1;
 
   // faixas: paradas, intervalos, setup
-  const areaPar = D.paradas.map(p => [{ xAxis: ms(p.ini), name: p.motivo ? 'Parada: ' + p.motivo : 'Parada', itemStyle: { color: 'rgba(242,109,109,.22)' }, _p: p }, { xAxis: p.fim ? ms(p.fim) : ate }]);
+  const areaPar = D.paradas.map(p => [{ xAxis: ms(p.ini), name: p.motivo && p.motivo !== 'Pausa de linha' ? 'Pausa de linha: ' + p.motivo : 'Pausa de linha', itemStyle: { color: 'rgba(242,109,109,.22)' }, _p: p }, { xAxis: p.fim ? ms(p.fim) : ate }]);
   const areaInt = T.intervalos.map(i => [{ xAxis: ms(i.ini), name: i.nome || 'Intervalo', itemStyle: { color: 'rgba(160,180,190,.16)' } }, { xAxis: ms(i.fim) }]);
   const setups = D.ciclos.filter(k => k.estado === 'setup');
   const areaSet = [];
@@ -288,7 +288,8 @@ function desenharGrafico(manterZoom) {
 
   // linha do tempo: ciclos e paradas (gantt)
   // bloco de cada ciclo, cortado nos intervalos (o relógio do ciclo para no café/almoço — o intervalo não conta)
-  const ints = T.intervalos.map(i => [ms(i.ini), ms(i.fim)]).filter(x => x[1] > x[0]);
+  // …e também nas pausas de linha: durante a pausa o ciclo está parado, então o bloco é interrompido ali e continua depois
+  const ints = [...T.intervalos.map(i => [ms(i.ini), ms(i.fim)]), ...D.paradas.map(p => [ms(p.ini), p.fim ? ms(p.fim) : ate])].filter(x => x[1] > x[0]);
   const gantt = [];
   D.ciclos.forEach((k, i) => {
     let segs = [[inicioCiclo(i), ms(k.hora)]];
@@ -328,7 +329,7 @@ function desenharGrafico(manterZoom) {
     grids.push({ left: 64, right: 28, top: y, height: hh, containLabel: false });
     xAxes.push({ ...faixaX, gridIndex: i, axisLabel: { ...faixaX.axisLabel, show: i === nG - 1 || i === 0 } });
     yAxes.push(i === 2
-      ? { type: 'category', gridIndex: i, data: ['Paradas', 'Ciclos'], axisLabel: { color: '#A2BCC3' }, axisLine: { show: false }, axisTick: { show: false } }
+      ? { type: 'category', gridIndex: i, data: ['Pausas', 'Ciclos'], axisLabel: { color: '#A2BCC3' }, axisLine: { show: false }, axisTick: { show: false } }
       : { type: 'value', gridIndex: i, min: i === 3 ? pesoMin : 0, max: i === 3 ? pesoMax : null, axisLabel: { color: '#A2BCC3' }, splitLine: { lineStyle: { color: 'rgba(44,85,112,.5)' } } });
     y += hh + gap;
   }
@@ -419,7 +420,7 @@ function tooltip(ps) {
   const t = ps[0].axisValue;
   const L = [`<b>${hms(t)}</b>`];
   const par = D.paradas.find(p => ms(p.ini) <= t && (p.fim ? ms(p.fim) : Infinity) >= t);
-  if (par) L.push(`<span style="color:#F26D6D">⏸ Linha parada</span> ${esc(par.motivo || 'sem motivo')} (${par.ini.slice(0, 5)}–${par.fim ? par.fim.slice(0, 5) : 'agora'}, ${fmt(par.min, 1)} min)`);
+  if (par) L.push(`<span style="color:#F26D6D">⏸ Pausa de linha</span> ${esc(par.motivo || 'sem motivo')} (${par.ini.slice(0, 5)}–${par.fim ? par.fim.slice(0, 5) : 'agora'}, ${fmt(par.min, 1)} min)`);
   const inter = D.turno.intervalos.find(i => ms(i.ini) <= t && ms(i.fim) >= t);
   if (inter) L.push(`<span style="color:#A2BCC3">☕ ${esc(inter.nome || 'Intervalo')}</span>`);
   // programado x real exatamente neste horário (independe de qual série o mouse pegou)
@@ -481,7 +482,7 @@ function desenharTabela() {
   if (ABA === 'paradas') {
     h = D.paradas.length ? `<table><thead><tr><th>Início</th><th>Fim</th><th class="num">Duração</th><th>Motivo</th><th>Quem</th></tr></thead><tbody>` +
       D.paradas.map(p => `<tr onclick="zoomEm(${ms(p.ini)},${p.fim ? ms(p.fim) : ate})"><td>${p.ini.slice(0, 8)}</td><td>${p.fim ? p.fim.slice(0, 8) : '<span class="tag nok">aberta</span>'}</td><td class="num">${fmt(p.min, 1)} min</td><td>${esc(p.motivo || '—')}</td><td>${esc(p.usuario || '—')}</td></tr>`).join('') + '</tbody></table>'
-      : '<div class="vazio">Nenhuma parada de linha neste dia.</div>';
+      : '<div class="vazio">Nenhuma pausa de linha neste dia.</div>';
   } else if (ABA === 'ciclos') {
     h = D.ciclos.length ? `<table><thead><tr><th class="num">Ciclo</th><th>Início</th><th>Fim previsto</th><th>Situação</th><th class="num">Peças</th><th>Produto</th><th>Observação</th></tr></thead><tbody>` +
       D.ciclos.map((k, i) => `<tr onclick="zoomEm(${inicioCiclo(i)},${ms(k.hora)})"><td class="num">${k.n}${D.ciclos.some(x => x.rodada !== k.rodada) ? ' <small style="color:var(--t3)">(cont. ' + k.rodada + ')</small>' : ''}</td><td>${hms(inicioCiclo(i))}</td><td>${k.hora.slice(0, 8)}</td><td><span class="tag ${k.estado}">${NOME[k.estado]}</span></td><td class="num">${k.pecas != null ? k.pecas : '—'}</td><td>${esc(k.produto || '')}</td><td style="white-space:normal">${esc(k.obs && !/^Setup/.test(k.obs) ? k.obs : '')}</td></tr>`).join('') + '</tbody></table>'

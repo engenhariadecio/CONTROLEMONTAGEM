@@ -278,8 +278,8 @@ body[data-sit="parada"] .p-sit { background: #ff9c9c; color: #2a0000; }
 </div>
 
 <div id="motivo"><div class="cx">
-  <h2>⏸ Parar a célula</h2>
-  <p>Toque no motivo. O tempo parado não conta como atraso; o administrador vê o motivo no painel.</p>
+  <h2>⏸ Pausa de linha</h2>
+  <p>Toque no motivo. O tempo do ciclo <b>para onde está</b> e só volta a contar quando você tocar em <b>▶ RETOMAR LINHA</b>. O tempo pausado não conta como atraso.</p>
   <div class="ops" id="motivoOps"></div>
   <button class="fechar" id="motivoFechar">Cancelar</button>
 </div></div>
@@ -318,7 +318,7 @@ body[data-sit="parada"] .p-sit { background: #ff9c9c; color: #2a0000; }
 </div>
 
 <script src="/js/core.js"></script>
-<script src="/js/cadc.js?v=10"></script>
+<script src="/js/cadc.js?v=11"></script>
 <script src="/js/balanca.js?v=5"></script>
 <script>
 /* ═══════════ Identidade do tablet ═══════════ */
@@ -479,7 +479,7 @@ document.addEventListener('pointerdown', ativarSom, { capture: true });
 document.addEventListener('keydown', ativarSom, { capture: true });
 
 /* ═══════════ Parar / voltar pelo tablet ═══════════ */
-const MOTIVOS = ['Falta de material', 'Falta de peça', 'Falta de operador', 'Manutenção', 'Qualidade', 'Troca de produto', 'Reunião', 'Outro motivo'];
+const MOTIVOS = ['Pausa de linha', 'Falta de material', 'Falta de peça', 'Falta de operador', 'Manutenção', 'Qualidade', 'Troca de produto', 'Reunião', 'Outro motivo'];
 $('motivoOps').innerHTML = MOTIVOS.map(m => `<button data-m="${m}">${m}</button>`).join('');
 $('motivoFechar').onclick = () => $('motivo').classList.remove('ativo');
 $('motivoOps').querySelectorAll('button').forEach(b => b.onclick = () => pararCelula(b.dataset.m));
@@ -504,7 +504,7 @@ function pintarParar() {
   b.style.display = '';
   b.disabled = !CEL.pronto;
   b.classList.toggle('volta', !!CEL.pausada);
-  b.textContent = CEL.pausada ? '▶ VOLTAR A RODAR' : '⏸ PARAR CÉLULA';
+  b.textContent = CEL.pausada ? '▶ RETOMAR LINHA' : '⏸ PAUSA DE LINHA';
 }
 
 /* ═══════════ Bipagem e balança no tablet ═══════════
@@ -850,7 +850,7 @@ function tique() {
   $('pFeitasSub').innerHTML = I ? `<span class="am">atrasadas <b>${conta ? I.atraso : '—'}</b></span><span class="vm">por parada <b>${I.atraso_parada}</b></span>` : '';
   $('pFeitasSub').style.display = I ? '' : 'none';
   let sit = null, txt = '';
-  if (CEL.pausada) { sit = 'parada'; txt = '⏸ Linha parada'; }
+  if (CEL.pausada) { sit = 'parada'; txt = '⏸ Pausa de linha'; }
   else if (s.emSetup) { sit = 'ok'; txt = `Setup · ciclo ${s.ciclo} de ${s.setup}`; }
   else if (s.fase === 'rodando' || s.fase === 'intervalo') {
     if (!conta) { sit = 'ok'; txt = 'Rodando'; }
@@ -868,14 +868,18 @@ function tique() {
   if (CEL.pausada) {
     const pz = Cadc.pausa(CEL);
     caixa.classList.add('pausa');
-    $('pProxRot').textContent = 'Linha pausada';
-    if (pz.restante != null) {
-      $('pProxVal').textContent = Cadc.curto(pz.restante);
-      $('pProxSub').textContent = (CEL.pausa_motivo || 'Pausa') + ' · volta em';
-      $('pBarra').style.width = (pz.total > 0 ? Math.min(100, Math.max(0, (1 - pz.restante / pz.total) * 100)) : 0) + '%';
+    // O tempo do ciclo fica PARADO onde estava; embaixo, há quanto tempo a linha está em pausa
+    const cg = Cadc.congelado(CEL);
+    const mot = CEL.pausa_motivo && CEL.pausa_motivo !== 'Pausa de linha' ? ' · ' + CEL.pausa_motivo : '';
+    if (cg) {
+      $('pProxRot').textContent = '⏸ PAUSA DE LINHA — ' + (cg.proximo.rot === 'Próximo ciclo' ? 'ciclo parado em' : cg.proximo.rot + ' (parado)');
+      $('pProxVal').textContent = Cadc.curto(cg.proximo.restante);
+      $('pProxSub').textContent = 'em pausa há ' + Cadc.curto(pz.decorrido) + mot + ' · toque em ▶ RETOMAR LINHA para continuar';
+      $('pBarra').style.width = Math.min(100, Math.max(0, (1 - cg.proximo.restante / cg.proximo.janela) * 100)) + '%';
     } else {
       $('pProxVal').textContent = Cadc.curto(pz.decorrido);
-      $('pProxSub').textContent = (CEL.pausa_motivo || 'Pausa') + ' · tempo parado';
+      $('pProxRot').textContent = '⏸ PAUSA DE LINHA';
+      $('pProxSub').textContent = 'em pausa há' + mot;
       $('pBarra').style.width = '100%';
     }
     ultimoOff = null;

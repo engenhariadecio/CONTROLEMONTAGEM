@@ -188,7 +188,7 @@ async function carregarCelulas(filtroId = null) {
 
   for (const c of linhas) {
     const turno = porId.get(c.turno_id);
-    if (c.pausada && c.pausa_fim_prev && c.pausa_restante_seg <= 0) {
+    if (false && c.pausada && c.pausa_fim_prev && c.pausa_restante_seg <= 0) {   // desligado: a pausa só termina no botão "Retomar linha"
       if (await fecharPausa(c, turno, { noPrevisto: true }) != null) {
         await comando(c.id, { texto: 'Pausa encerrada. Ciclo iniciado.', origem: 'auto' });
       }
@@ -531,10 +531,10 @@ function montarEstado(c, turno, limite) {
     pausada: c.pausada,
     pausa_motivo: c.pausa_motivo,
     pausa_decorrido_seg: c.pausada ? Math.max(0, c.pausa_decorrido_seg || 0) : 0,
-    pausa_restante_seg: c.pausada && c.pausa_fim_prev ? Math.max(0, c.pausa_restante_seg || 0) : null,
+    pausa_restante_seg: null,
     // Mesmos instantes no relógio oficial: cada tela faz a conta sozinha e todas mostram o mesmo número
     pausa_inicio_seg: c.pausada && c.pausa_inicio ? segFabrica(c.pausa_inicio) : null,
-    pausa_fim_seg: c.pausada && c.pausa_fim_prev ? segFabrica(c.pausa_fim_prev) : null,
+    pausa_fim_seg: null,
     voz_ativa: c.voz_ativa,
     usa_balanca: !!c.usa_balanca,
     modo_contagem: c.usa_balanca ? (c.modo_contagem === 'bipar' ? 'bipar' : 'pesar') : 'takt',
@@ -1365,7 +1365,14 @@ async function analiseDoTurno(c, turno, dia, unicoTurno) {
         else if (m && !m.c) estado = 'nao_concluido';
         else if (m && m.p != null) estado = 'prazo';
         else estado = 'fechado';
-        ciclos.push({ rodada: live.rodada, n: i + 1, hora: h, produto: live.produto ? live.produto.nome : null, pecas: m ? m.p : null, estado, obs: m ? m.o : '' });
+        // Pausa de linha aberta: o ciclo em andamento e os seguintes estão parados — no gráfico eles já aparecem
+        // empurrados pelo tempo em pausa até agora (é onde vão ficar quando a linha for retomada).
+        let hora = h;
+        if (off > agoraC && agora > agoraC) {
+          const x = (paraSegundos(h) + Math.round(agora - agoraC)) % 86400;
+          hora = [Math.floor(x / 3600), Math.floor(x % 3600 / 60), Math.floor(x % 60)].map(v => String(v).padStart(2, '0')).join(':');
+        }
+        ciclos.push({ rodada: live.rodada, n: i + 1, hora, produto: live.produto ? live.produto.nome : null, pecas: m ? m.p : null, estado, obs: m ? m.o : '' });
       });
     }
   } else {
@@ -1775,9 +1782,10 @@ router.post('/celulas/:id/pausar', requireAdmin, async (req, res) => {
     if (cel.pausada) return res.status(409).json({ error: 'Esta célula já está pausada' });
     if (cel.ociosa) return res.status(409).json({ error: 'Esta célula está sem programação rodando' });
 
-    const motivo = texto(req.body.motivo, 120) || 'Linha parada';
-    const min = parseFloat(req.body.duracao_min);
-    const comFim = min > 0 && min <= 600;
+    // Pausa de linha: sempre aberta — só termina quando alguém aperta "Retomar linha".
+    // (Não existe mais pausa com duração que volta sozinha: o relógio do ciclo fica parado até a retomada.)
+    const motivo = texto(req.body.motivo, 120) || 'Pausa de linha';
+    const min = 0, comFim = false;
 
     const up = await pool.query(
       `UPDATE cadc_celulas SET pausada=TRUE, pausa_motivo=$2, pausa_inicio=NOW(),
@@ -1790,7 +1798,7 @@ router.post('/celulas/:id/pausar', requireAdmin, async (req, res) => {
 
     if (req.body.avisar !== false) {
       const fala = texto(req.body.fala, 300)
-        || `Atenção. Linha pausada. ${motivo}.` + (comFim && Math.round(min) >= 1 ? ` Duração de ${Math.round(min)} minuto${Math.round(min) === 1 ? '' : 's'}.` : '');
+        || (motivo === 'Pausa de linha' ? 'Atenção. Pausa de linha.' : `Atenção. Pausa de linha. ${motivo}.`);
       await comando(cel.id, { texto: fala, origem: 'auto', por: quem(req) });
     }
     res.json(await umaCelula(cel.id));
@@ -1807,7 +1815,7 @@ router.post('/celulas/:id/retomar', requireAdmin, async (req, res) => {
 
     const fechou = await fecharPausa(c, turnos.find(t => t.id === c.turno_id));
     if (fechou != null && req.body.avisar !== false) {
-      await comando(c.id, { texto: 'Linha retomada. Ciclo iniciado.', origem: 'auto', por: quem(req) });
+      await comando(c.id, { texto: 'Linha retomada.', origem: 'auto', por: quem(req) });
     }
     res.json(await umaCelula(c.id));
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -2259,14 +2267,14 @@ router.post('/tablet/pausar', tabletOuSessao, async (req, res) => {
     if (!cel) return res.status(404).json({ error: 'Célula não encontrada' });
     if (cel.pausada) return res.status(409).json({ error: 'A célula já está parada' });
     if (cel.ociosa) return res.status(409).json({ error: 'A célula está sem programação rodando' });
-    const motivo = texto(req.body.motivo, 120) || 'Linha parada pelo operador';
+    const motivo = texto(req.body.motivo, 120) || 'Pausa de linha';
     const up = await pool.query(
       `UPDATE cadc_celulas SET pausada=TRUE, pausa_motivo=$2, pausa_inicio=NOW(), pausa_fim_prev=NULL,
               versao=versao+1, updated_at=NOW() WHERE id=$1 AND pausada=FALSE`, [cel.id, motivo]);
     if (!up.rowCount) return res.status(409).json({ error: 'A célula já está parada' });
     const por = 'Tablet ' + (tb.nome || tb.id);
     await pool.query('INSERT INTO cadc_paradas (celula_id,motivo,usuario) VALUES ($1,$2,$3)', [cel.id, motivo, por]);
-    await comando(cel.id, { texto: `Atenção. Linha parada. ${motivo}.`, origem: 'auto', por });
+    await comando(cel.id, { texto: motivo === 'Pausa de linha' ? 'Atenção. Pausa de linha.' : `Atenção. Pausa de linha. ${motivo}.`, origem: 'auto', por });
     res.json({ success: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -2278,7 +2286,7 @@ router.post('/tablet/retomar', tabletOuSessao, async (req, res) => {
     if (!c) return res.status(404).json({ error: 'Célula não encontrada' });
     if (!c.pausada) return res.status(409).json({ error: 'A célula não está parada' });
     const fechou = await fecharPausa(c, turnos.find(t => t.id === c.turno_id));
-    if (fechou != null) await comando(c.id, { texto: 'Linha retomada. Ciclo iniciado.', origem: 'auto', por: 'Tablet ' + (tb.nome || tb.id) });
+    if (fechou != null) await comando(c.id, { texto: 'Linha retomada.', origem: 'auto', por: 'Tablet ' + (tb.nome || tb.id) });
     res.json({ success: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
