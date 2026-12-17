@@ -398,6 +398,7 @@ ALTER TABLE cadc_celulas ADD COLUMN IF NOT EXISTS usa_balanca BOOLEAN NOT NULL D
                                        pesar = bipa e confere o peso na balança
    usa_balanca fica TRUE nos modos bipar e pesar (a célula recebe leituras da estação). */
 ALTER TABLE cadc_celulas ADD COLUMN IF NOT EXISTS modo_contagem VARCHAR(10) NOT NULL DEFAULT 'takt';
+ALTER TABLE cadc_celulas ADD COLUMN IF NOT EXISTS pausas_rodada JSONB NOT NULL DEFAULT '[]';
 UPDATE cadc_celulas SET modo_contagem = 'pesar' WHERE usa_balanca = TRUE AND modo_contagem = 'takt';
 /* desde quando a célula conta peça: ciclos anteriores a isso não são marcados como atrasados */
 ALTER TABLE cadc_celulas ADD COLUMN IF NOT EXISTS contagem_desde TIMESTAMPTZ;

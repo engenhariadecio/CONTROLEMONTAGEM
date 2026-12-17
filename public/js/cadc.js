@@ -157,7 +157,8 @@ const Cadc = {
     if (!futuros.length) return { fase: 'encerrado', total, feitos, ciclo: total };
 
     const ev = futuros[0];
-    const inicioCadencia = (cel.inicio_off_seg || 0) + (cel.tempo_parado_seg || 0);
+    const inicioCadencia = cel.inicio_cad_seg != null ? cel.inicio_cad_seg : (cel.inicio_off_seg || 0) + (cel.tempo_parado_seg || 0);
+    for (const p of (cel.pausas || [])) if (p[1] <= o) eventos.push({ off: p[1], rot: '' });      // fim de uma pausa de linha: base da barra de progresso
     const passados = eventos.filter(e => e.off <= o).map(e => e.off);
     passados.push(Math.min(inicioCadencia, o));
     const base = Math.max(...passados);

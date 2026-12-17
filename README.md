@@ -470,6 +470,18 @@ enquanto rodam e vermelhas quando paradas.
 - Arquivos: `routes/cadenciador-central.js`, `public/js/cadc.js`, `public/cadenciador-celula.html`, `public/painel.html`,
   `public/analise.html`, `public/progestao/linha-producao.html`. Banco: nada muda.
 
+## Ciclos x peças batendo e pausa como intervalo (v31)
+
+- **Pausa de linha = intervalo na grade de ciclos.** Antes, cada pausa empurrava TODOS os ciclos do dia (até os já
+  encerrados mudavam de horário, e as peças bipadas "trocavam" de ciclo — por isso aparecia ciclo "atrasado" com 5 peças
+  ou "no prazo" com 1). Agora a pausa funciona como o café/almoço: o ciclo que estava rodando congela e continua depois;
+  os ciclos anteriores não mudam. Coluna nova `cadc_celulas.pausas_rodada` (criada sozinha).
+- **Situação sempre igual à contagem**: no prazo ⇔ peças do ciclo ≥ fator de ciclo. O que o sistema grava sozinho é
+  recalculado a cada consulta; só o que o líder marcou à mão fica fixo.
+- Peça bipada bem na virada do ciclo cai no mesmo ciclo na tela e no histórico gravado (conta ao milésimo de segundo).
+- Bipagem **depois do fim do turno** continua aceita e entra na contagem da programação (até a virada do dia do turno).
+- Arquivos: `lib/turnos.js`, `db/schema.js`, `routes/cadenciador-central.js`, `public/js/cadc.js` (+ os da v30).
+
 ## Subir no GitHub
 
 ```bash

@@ -155,12 +155,22 @@ async function fecharPausa(cel, turno, { noPrevisto = false } = {}) {
     ? Math.max(0, Math.round((new Date(cel.pausa_fim_prev) - new Date(cel.pausa_inicio)) / 1000))
     : Math.max(0, cel.pausa_decorrido_seg || 0);
   const soma = pausaDentroDoTurno(turno, cel.pausa_inicio, dur, cel.inicio_off_seg);
+  // Onde a pausa caiu dentro do turno [início, fim, segundos que empurram]: a grade de ciclos trata como um intervalo
+  let bloco = null;
+  if (turno && cel.pausa_inicio && soma > 0) {
+    const dt = duracaoTurnoSeg(turno);
+    let a = offsetNoTurno(horaFabrica(new Date(cel.pausa_inicio)), turno);
+    if (a > dt) a -= 86400;
+    const A = Math.max(a, 0, cel.inicio_off_seg || 0), B = Math.min(a + dur, dt);
+    if (B > A) bloco = [Math.round(A), Math.round(B), soma];
+  }
 
   const r = await pool.query(
     `UPDATE cadc_celulas SET pausada=FALSE, pausa_motivo=NULL, pausa_inicio=NULL, pausa_fim_prev=NULL,
             tempo_parado_seg = tempo_parado_seg + $2, ref_em = NOW(),
+            pausas_rodada = CASE WHEN $3::jsonb IS NULL THEN pausas_rodada ELSE COALESCE(pausas_rodada, '[]'::jsonb) || jsonb_build_array($3::jsonb) END,
             versao = versao + 1, updated_at = NOW()
-      WHERE id = $1 AND pausada = TRUE`, [cel.id, soma]);
+      WHERE id = $1 AND pausada = TRUE`, [cel.id, soma, bloco ? JSON.stringify(bloco) : null]);
   if (!r.rowCount) return null;
 
   await pool.query(
@@ -209,8 +219,11 @@ async function carregarCelulas(filtroId = null) {
         ORDER BY k.rodada, k.numero`, [ids]);
     for (const k of r.rows) {
       if (k.atual) {
+        // Só o que o líder marcou à mão fica fixo. O que o sistema gravou sozinho é recalculado a cada consulta,
+        // para a situação (no prazo / atrasado) bater sempre com a quantidade de peças do ciclo.
+        if (!k.manual) continue;
         if (!marcas.has(k.celula_id)) marcas.set(k.celula_id, {});
-        marcas.get(k.celula_id)[k.numero] = { c: k.concluido, o: k.observacao || '', at: !!k.atrasado && !k.concluido };
+        marcas.get(k.celula_id)[k.numero] = { c: k.concluido, o: k.observacao || '', at: !!k.atrasado && !k.concluido, manual: true };
       } else {
         if (!anteriores.has(k.celula_id)) anteriores.set(k.celula_id, []);
         anteriores.get(k.celula_id).push({ rodada: k.rodada, numero: k.numero, hora: k.hora,
@@ -321,11 +334,14 @@ function analisarProducao(c, e, turno, d) {
   if (!e.pronto) return;
 
   const dur = duracaoTurnoSeg(turno);
-  const agora = offsetNoTurno(horaFabrica(), turno);
+  const agoraD = new Date();
+  const agora = offsetNoTurno(horaFabrica(agoraD), turno);
   const dentro = agora <= dur;
   const fim = e.fim_off_seg != null ? e.fim_off_seg : dur;
   const ate = dentro ? Math.min(agora, fim) : fim;
-  const abertura = Date.now() - (dentro ? agora : dur) * 1000;        // instante em que este turno abriu
+  // instante exato (ao milésimo) em que este turno abriu — a mesma conta da gravação dos ciclos,
+  // para uma peça bipada bem na virada do ciclo cair sempre no mesmo ciclo nas duas contas
+  const abertura = agoraD.getTime() - agoraD.getMilliseconds() - (dentro ? agora : dur) * 1000;
   // Linha pausada: o relógio dos ciclos fica parado no começo da pausa (nenhum ciclo fecha nem atrasa durante a parada)
   const agoraCiclos = c.pausada && c.pausa_inicio ? Math.min(agora, Math.max(0, (new Date(c.pausa_inicio).getTime() - abertura) / 1000)) : agora;
   const offDe = t => { const x = new Date(t).getTime(); return x <= abertura ? 0 : Math.min(dur, (x - abertura) / 1000); };
@@ -430,7 +446,7 @@ async function arquivarRodada(c, turno, limite, { todos = false } = {}) {
         const dur = duracaoTurnoSeg(turno);
         const offP = pes.map(x => {
           const dia = dataFabrica(new Date(new Date(x.criado_em).getTime() - offsetNoTurno(horaFabrica(new Date(x.criado_em)), turno) * 1000));
-          const o = offsetNoTurno(horaFabrica(new Date(x.criado_em)), turno);
+          const o = offsetNoTurno(horaFabrica(new Date(x.criado_em)), turno) + new Date(x.criado_em).getMilliseconds() / 1000;
           return dia < c.rodada_dia ? -1 : dia > c.rodada_dia || o > dur ? dur + 1 : o;
         });
         const n = pesadosPorCiclo(e.ciclos.map(h => offsetNoTurno(h, turno)), offP, (c.inicio_off_seg || 0) - 0.5);
@@ -493,11 +509,13 @@ function montarEstado(c, turno, limite) {
   } : null;
   // Programação com hora de fim: os ciclos param nela (o resto do turno fica para o próximo produto)
   const fimOff = fimDaOrdem(c, turno);
+  // Pausas de linha desta contagem: cada uma vira um "intervalo" na grade (congela o ciclo e empurra só os seguintes).
+  // Tempo parado antigo, de antes desta versão (sem o bloco gravado), continua deslocando o começo como antes.
+  const blocos = Array.isArray(c.pausas_rodada) ? c.pausas_rodada.filter(x => Array.isArray(x) && x[1] > x[0]) : [];
+  const inicioCad = (c.inicio_off_seg || 0) + Math.max(0, (c.tempo_parado_seg || 0) - blocos.reduce((s, x) => s + (Number(x[2]) || 0), 0));
   let ciclos = [];
   if (pronto) {
-    ciclos = calcularCiclos(turno, c.takt_min, {
-      tempoParadoSeg: (c.inicio_off_seg || 0) + (c.tempo_parado_seg || 0), limite
-    }).map(x => x.hora);
+    ciclos = calcularCiclos(turno, c.takt_min, { tempoParadoSeg: inicioCad, paradas: blocos, limite }).map(x => x.hora);
     if (fimOff != null) ciclos = ciclos.filter(h => offsetNoTurno(h, turno) <= fimOff);
   }
   const turnoPub = turno ? {
@@ -528,6 +546,8 @@ function montarEstado(c, turno, limite) {
     fim_off_seg: fimOff,
     setup_ciclos: c.o_setup || 0,
     tempo_parado_seg: c.tempo_parado_seg || 0,
+    inicio_cad_seg: inicioCad,
+    pausas: blocos.map(x => [x[0], x[1]]),
     pausada: c.pausada,
     pausa_motivo: c.pausa_motivo,
     pausa_decorrido_seg: c.pausada ? Math.max(0, c.pausa_decorrido_seg || 0) : 0,
@@ -729,7 +749,7 @@ async function soltarCelula(celId, { dia = null } = {}) {
     await arquivarRodada(c, turno, await limiteCiclos(), { todos: !!(dia && c.rodada_dia && c.rodada_dia !== dia) });
   }
   await pool.query(
-    `UPDATE cadc_celulas SET ordem_id=NULL, inicio_off_seg=0, tempo_parado_seg=0, ref_em=NULL,
+    `UPDATE cadc_celulas SET ordem_id=NULL, inicio_off_seg=0, tempo_parado_seg=0, pausas_rodada='[]', ref_em=NULL,
             pausada=FALSE, pausa_motivo=NULL, pausa_inicio=NULL, pausa_fim_prev=NULL,
             rodada=rodada+1, rodada_data=COALESCE($2::date, rodada_data), versao=versao+1, updated_at=NOW()
       WHERE id=$1`, [celId, dia]);
@@ -830,7 +850,7 @@ async function ativarOrdem(o, turno, { por = null, userId = null } = {}) {
     }
     await pool.query(
       `UPDATE cadc_celulas SET turno_id=$2, produto_id=$3, takt_manual=$4, ordem_id=$5,
-              inicio_off_seg=$7, tempo_parado_seg=0, ref_em=NOW(),
+              inicio_off_seg=$7, tempo_parado_seg=0, pausas_rodada='[]', ref_em=NOW(),
               pausada=FALSE, pausa_motivo=NULL, pausa_inicio=NULL, pausa_fim_prev=NULL,
               rodada=rodada+1, rodada_data=$6, versao=versao+1, updated_at=NOW()
         WHERE id=$1`, [celId, o.turno_id, o.produto_id, o.takt_manual, o.id, dia, inicioOff]);
@@ -897,7 +917,7 @@ async function motorPasso() {
     }
     if (c.rodada_dia === dia) continue;
     const pega = await pool.query(
-      `UPDATE cadc_celulas SET tempo_parado_seg=0, inicio_off_seg=0, ref_em=NULL, ordem_id=NULL,
+      `UPDATE cadc_celulas SET tempo_parado_seg=0, pausas_rodada='[]', inicio_off_seg=0, ref_em=NULL, ordem_id=NULL,
               rodada=rodada+1, rodada_data=$2, versao=versao+1, updated_at=NOW()
         WHERE id=$1 AND rodada=$3 RETURNING id`, [c.id, dia, c.rodada]);
     if (!pega.rowCount) continue;
@@ -1705,6 +1725,7 @@ router.put('/celulas/:id', requireAdmin, async (req, res) => {
       if (trocaTurno && turno) set('rodada_data', dataDoTurno(turno));
       set('inicio_off_seg', off);
       set('tempo_parado_seg', 0);
+      set('pausas_rodada', '[]');
       sets.push('ref_em = NOW()');
       sets.push('rodada = rodada + 1');
     }
@@ -1833,7 +1854,7 @@ router.post('/celulas/:id/reiniciar', requireAdmin, async (req, res) => {
     }
     await arquivarAtual(cel.id);
     await pool.query(
-      `UPDATE cadc_celulas SET inicio_off_seg=$2, tempo_parado_seg=0, ref_em=NOW(), rodada=rodada+1,
+      `UPDATE cadc_celulas SET inicio_off_seg=$2, tempo_parado_seg=0, pausas_rodada='[]', ref_em=NOW(), rodada=rodada+1,
               versao=versao+1, updated_at=NOW() WHERE id=$1`, [cel.id, off]);
     res.json(await umaCelula(cel.id));
   } catch (e) { res.status(500).json({ error: e.message }); }
